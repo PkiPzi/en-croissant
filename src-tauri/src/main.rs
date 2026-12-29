@@ -18,6 +18,7 @@ mod pgn;
 mod progress;
 mod puzzle;
 mod sound;
+mod trainer;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -186,7 +187,13 @@ fn main() {
             get_game_engine_logs,
             get_progress,
             clear_progress,
-            get_sound_server_port
+            get_sound_server_port,
+            trainer::trainer_guides,
+            trainer::trainer_add_guide,
+            trainer::trainer_set_chapters,
+            trainer::trainer_delete_guide,
+            trainer::trainer_cards,
+            trainer::trainer_save_review
         ))
         .events(tauri_specta::collect_events!(
             BestMovesPayload,

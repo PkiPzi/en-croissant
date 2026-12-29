@@ -1,0 +1,235 @@
+//! Storage for the opening trainer: imported guides, their cards and the review log.
+//!
+//! Kept in SQLite rather than the webview's localStorage, which the development
+//! and installed builds do not share. Cards and chapter selections are JSON owned
+//! by the frontend (src/trainer).
+
+use std::{collections::HashMap, path::Path};
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use specta::Type;
+use tauri::Manager;
+
+const SCHEMA: &str = "
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS guides (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL CHECK (color IN ('white', 'black')),
+    pgn TEXT NOT NULL,
+    chapters TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS cards (
+    guide_id INTEGER NOT NULL REFERENCES guides(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    card TEXT NOT NULL,
+    PRIMARY KEY (guide_id, id)
+);
+CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY,
+    guide_id INTEGER NOT NULL REFERENCES guides(id) ON DELETE CASCADE,
+    card_id TEXT NOT NULL,
+    played TEXT NOT NULL,
+    correct INTEGER NOT NULL,
+    reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+";
+
+#[derive(Serialize, Type, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainerGuide {
+    id: u32,
+    name: String,
+    color: String,
+    pgn: String,
+    chapters: String,
+}
+
+fn open(path: &Path) -> rusqlite::Result<Connection> {
+    let db = Connection::open(path)?;
+    db.execute_batch(SCHEMA)?;
+    Ok(db)
+}
+
+fn guides(db: &Connection) -> rusqlite::Result<Vec<TrainerGuide>> {
+    db.prepare("SELECT id, name, color, pgn, chapters FROM guides ORDER BY id")?
+        .query_map([], |row| {
+            Ok(TrainerGuide {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                color: row.get(2)?,
+                pgn: row.get(3)?,
+                chapters: row.get(4)?,
+            })
+        })?
+        .collect()
+}
+
+/// Importing the same guide again returns the existing one, so progress is kept.
+fn add_guide(
+    db: &Connection,
+    name: &str,
+    color: &str,
+    pgn: &str,
+    chapters: &str,
+) -> rusqlite::Result<u32> {
+    let existing = db
+        .query_row(
+            "SELECT id FROM guides WHERE color = ?1 AND pgn = ?2",
+            params![color, pgn],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    db.query_row(
+        "INSERT INTO guides (name, color, pgn, chapters) VALUES (?1, ?2, ?3, ?4) RETURNING id",
+        params![name, color, pgn, chapters],
+        |row| row.get(0),
+    )
+}
+
+fn cards(db: &Connection, guide: u32) -> rusqlite::Result<HashMap<String, String>> {
+    db.prepare("SELECT id, card FROM cards WHERE guide_id = ?1")?
+        .query_map([guide], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
+fn save_review(
+    db: &mut Connection,
+    guide: u32,
+    card_id: &str,
+    card: &str,
+    played: &str,
+    correct: bool,
+) -> rusqlite::Result<()> {
+    let tx = db.transaction()?;
+    tx.execute(
+        "INSERT INTO cards (guide_id, id, card) VALUES (?1, ?2, ?3)
+         ON CONFLICT (guide_id, id) DO UPDATE SET card = excluded.card",
+        params![guide, card_id, card],
+    )?;
+    tx.execute(
+        "INSERT INTO reviews (guide_id, card_id, played, correct) VALUES (?1, ?2, ?3, ?4)",
+        params![guide, card_id, played, correct],
+    )?;
+    tx.commit()
+}
+
+fn app_db(app: &tauri::AppHandle) -> Result<Connection, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    open(&dir.join("trainer.db")).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_guides(app: tauri::AppHandle) -> Result<Vec<TrainerGuide>, String> {
+    guides(&app_db(&app)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_add_guide(
+    name: String,
+    color: String,
+    pgn: String,
+    chapters: String,
+    app: tauri::AppHandle,
+) -> Result<u32, String> {
+    add_guide(&app_db(&app)?, &name, &color, &pgn, &chapters).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_set_chapters(
+    guide: u32,
+    chapters: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    app_db(&app)?
+        .execute(
+            "UPDATE guides SET chapters = ?2 WHERE id = ?1",
+            params![guide, chapters],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_delete_guide(guide: u32, app: tauri::AppHandle) -> Result<(), String> {
+    app_db(&app)?
+        .execute("DELETE FROM guides WHERE id = ?1", [guide])
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_cards(guide: u32, app: tauri::AppHandle) -> Result<HashMap<String, String>, String> {
+    cards(&app_db(&app)?, guide).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_save_review(
+    guide: u32,
+    card_id: String,
+    card: String,
+    played: String,
+    correct: bool,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    save_review(&mut app_db(&app)?, guide, &card_id, &card, &played, correct)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_survives_reopening_and_reimporting() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trainer.db");
+        let mut db = open(&path).unwrap();
+        let id = add_guide(&db, "Guide", "white", "1. e4 *", "[0]").unwrap();
+        save_review(&mut db, id, "pos|e4", "first", "d4", false).unwrap();
+        save_review(&mut db, id, "pos|e4", "second", "e4", true).unwrap();
+        drop(db);
+
+        let db = open(&path).unwrap();
+        assert_eq!(
+            add_guide(&db, "Again", "white", "1. e4 *", "[]").unwrap(),
+            id
+        );
+        assert_ne!(
+            add_guide(&db, "Guide", "black", "1. e4 *", "[0]").unwrap(),
+            id
+        );
+        assert_eq!(guides(&db).unwrap()[0].chapters, "[0]");
+        assert_eq!(cards(&db, id).unwrap()["pos|e4"], "second");
+        let log: u32 = db
+            .query_row("SELECT count(*) FROM reviews", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(log, 2);
+    }
+
+    #[test]
+    fn deleting_a_guide_removes_only_its_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = open(&dir.path().join("trainer.db")).unwrap();
+        let a = add_guide(&db, "A", "white", "1. e4 *", "[0]").unwrap();
+        let b = add_guide(&db, "B", "white", "1. d4 *", "[0]").unwrap();
+        for id in [a, b] {
+            save_review(&mut db, id, "pos|m", "card", "m", true).unwrap();
+        }
+        db.execute("DELETE FROM guides WHERE id = ?1", [a]).unwrap();
+        assert!(cards(&db, a).unwrap().is_empty());
+        assert_eq!(cards(&db, b).unwrap().len(), 1);
+    }
+}

@@ -1,0 +1,102 @@
+.drill {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem);
+  gap: var(--mantine-spacing-lg);
+  height: 100%;
+  padding: var(--mantine-spacing-md);
+}
+
+.boardArea {
+  container-type: size;
+  display: grid;
+  place-items: start center;
+  min-height: 0;
+}
+
+.board {
+  width: min(100cqw, 100cqh);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  min-height: 0;
+}
+
+/* Narrow windows: board on top, everything else scrolls below it. */
+@media (max-width: 56rem) {
+  .drill {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+}
+
+.track {
+  display: flex;
+  gap: 4px;
+}
+
+.track span {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4));
+}
+
+.track span[data-state="known"] {
+  background: light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-2));
+}
+
+.track span[data-state="right"] {
+  background: var(--mantine-color-green-6);
+}
+
+.track span[data-state="missed"] {
+  background: var(--mantine-color-red-6);
+}
+
+.track span[data-state="current"] {
+  outline: 2px solid var(--mantine-primary-color-filled);
+  outline-offset: 1px;
+}
+
+.moves {
+  flex: 1;
+  min-height: 0;
+}
+
+.move {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: var(--mantine-spacing-xs);
+  padding: 4px 0;
+}
+
+.note {
+  white-space: pre-line;
+  user-select: text;
+}
+
+.compare {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px var(--mantine-spacing-sm);
+}
+
+.compare > * {
+  min-height: 1.5rem;
+}
+
+.swatch {
+  width: 12px;
+  height: 12px;
+  min-height: 0;
+  border-radius: 3px;
+}
+
+.score {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}

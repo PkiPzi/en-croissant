@@ -6,6 +6,7 @@ import {
   IconCpu,
   IconDatabase,
   IconFiles,
+  IconSchool,
   IconSettings,
   IconUser,
 } from "@tabler/icons-react";
@@ -39,6 +40,7 @@ function NavbarLink({ url, icon: Icon, label }: NavbarLinkProps) {
 
 const linksdata = [
   { icon: IconChess, label: "Board", url: "/" },
+  { icon: IconSchool, label: "Trainer", url: "/trainer" },
   { icon: IconUser, label: "User", url: "/accounts" },
   { icon: IconFiles, label: "Files", url: "/files" },
   {
@@ -53,7 +55,7 @@ export function SideBar() {
   const { t } = useTranslation();
 
   const links = linksdata.map((link) => (
-    <NavbarLink {...link} label={t(`SideBar.${link.label}`)} key={link.label} />
+    <NavbarLink {...link} label={t(`SideBar.${link.label}`, link.label)} key={link.label} />
   ));
 
   return (
