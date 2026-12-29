@@ -32,11 +32,25 @@ export async function loadDeck(guide: number): Promise<Deck> {
     return Object.fromEntries(Object.entries(cards).map(([id, card]) => [id, JSON.parse(card!)]));
 }
 
+/** The ids of the lines whose lesson was finished. */
+export const loadLearned = async (guide: number) =>
+    new Set(unwrap(await commands.trainerLessons(guide)));
+
+export async function finishLesson(guide: number, line: string) {
+    unwrap(await commands.trainerFinishLesson(guide, line));
+}
+
 /** Reloaded now and then so positions show up as soon as they fall due. */
 export const useDeck = (guide: number) =>
-    useSWR(deckKey(guide), async () => ({ deck: await loadDeck(guide), now: new Date() }), {
-        refreshInterval: 30_000,
-    });
+    useSWR(
+        deckKey(guide),
+        async () => ({
+            deck: await loadDeck(guide),
+            learned: await loadLearned(guide),
+            now: new Date(),
+        }),
+        { refreshInterval: 30_000 },
+    );
 
 export const refreshDeck = (guide: number) => mutate(deckKey(guide));
 

@@ -1,6 +1,6 @@
 import type { Color } from "chessops";
 import type { ScoreValue } from "@/bindings";
-import { formatScore, normalizeScore } from "@/utils/score";
+import { formatScore, getWinChance, normalizeScore } from "@/utils/score";
 import { type GuideMove, isBad, type LineStep } from "./guide";
 
 export type Judgement =
@@ -46,4 +46,43 @@ export function compareText({ played, guide }: Comparison, color: Color): string
     }
     const pawns = loss.toFixed(1);
     return `${played.san} is worse than ${guide.san} by about ${pawns} ${pawns === "1.0" ? "pawn" : "pawns"}.`;
+}
+
+export type Grade = { kind: "fine" | "slip" | "mistake"; pawns: number };
+
+/**
+ * How much a move costs the side that played it. Judged by winning chances, since
+ * a pawn means a lot in a level game and nothing when already winning.
+ * @param best the score with the move it is compared to, from White's side
+ */
+export function gradeMove(best: ScoreValue, played: ScoreValue, mover: Color): Grade {
+    const before = normalizeScore(best, mover);
+    const after = normalizeScore(played, mover);
+    const lost = getWinChance(before) - getWinChance(after);
+    // Measured: ordinary opening moves cost up to 2.9 here, dubious ones 4.2 or more.
+    const kind = lost < 3.5 ? "fine" : lost < 10 ? "slip" : "mistake";
+    return { kind, pawns: Math.max(0, before - after) / 100 };
+}
+
+const pawnsText = (pawns: number) =>
+    pawns >= 9.5
+        ? "the game"
+        : `about ${pawns.toFixed(1)} ${pawns.toFixed(1) === "1.0" ? "pawn" : "pawns"}`;
+
+export const costText = (grade: Grade) => pawnsText(grade.pawns);
+
+/** Who is better, in words a beginner can use. */
+export function standing(score: ScoreValue, me: Color): string {
+    const s = mine(score, me);
+    if (s.type === "mate") {
+        const moves = `${Math.abs(s.value)} ${Math.abs(s.value) === 1 ? "move" : "moves"}`;
+        return s.value > 0
+            ? `You can force checkmate in ${moves}.`
+            : `Your opponent can force checkmate in ${moves}.`;
+    }
+    const pawns = s.value / 100;
+    const size = Math.abs(pawns);
+    if (size < 0.5) return "The game is about even.";
+    const much = size < 1.5 ? "a little" : size < 3 ? "clearly" : "much";
+    return `You are ${much} ${pawns > 0 ? "better" : "worse"} (${scoreText(score, me)}).`;
 }

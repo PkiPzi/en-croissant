@@ -4,6 +4,8 @@
 //! and installed builds do not share. Cards and chapter selections are JSON owned
 //! by the frontend (src/trainer).
 
+mod claude;
+
 use std::{collections::HashMap, path::Path};
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -34,6 +36,17 @@ CREATE TABLE IF NOT EXISTS reviews (
     played TEXT NOT NULL,
     correct INTEGER NOT NULL,
     reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS lessons (
+    guide_id INTEGER NOT NULL REFERENCES guides(id) ON DELETE CASCADE,
+    line TEXT NOT NULL,
+    learned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (guide_id, line)
+);
+CREATE TABLE IF NOT EXISTS web_answers (
+    id TEXT PRIMARY KEY,
+    answer TEXT NOT NULL,
+    asked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 ";
 
@@ -119,6 +132,38 @@ fn save_review(
     tx.commit()
 }
 
+fn lessons(db: &Connection, guide: u32) -> rusqlite::Result<Vec<String>> {
+    db.prepare("SELECT line FROM lessons WHERE guide_id = ?1")?
+        .query_map([guide], |row| row.get(0))?
+        .collect()
+}
+
+fn finish_lesson(db: &Connection, guide: u32, line: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT INTO lessons (guide_id, line) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+        params![guide, line],
+    )
+    .map(|_| ())
+}
+
+fn saved_answer(db: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT answer FROM web_answers WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+fn save_answer(db: &Connection, id: &str, answer: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT INTO web_answers (id, answer) VALUES (?1, ?2)
+         ON CONFLICT (id) DO UPDATE SET answer = excluded.answer",
+        params![id, answer],
+    )
+    .map(|_| ())
+}
+
 fn app_db(app: &tauri::AppHandle) -> Result<Connection, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -188,6 +233,42 @@ pub fn trainer_save_review(
         .map_err(|e| e.to_string())
 }
 
+/// The lines whose lesson was finished, as written by the frontend.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_lessons(guide: u32, app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    lessons(&app_db(&app)?, guide).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_finish_lesson(
+    guide: u32,
+    line: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    finish_lesson(&app_db(&app)?, guide, &line).map_err(|e| e.to_string())
+}
+
+/// Asks once per `id`; after that the saved answer is returned.
+#[tauri::command]
+#[specta::specta]
+pub async fn trainer_ask_web(
+    id: String,
+    model: String,
+    system: String,
+    prompt: String,
+    schema: String,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    if let Some(answer) = saved_answer(&app_db(&app)?, &id).map_err(|e| e.to_string())? {
+        return Ok(answer);
+    }
+    let answer = claude::ask(&model, &system, &prompt, &schema).await?;
+    save_answer(&app_db(&app)?, &id, &answer).map_err(|e| e.to_string())?;
+    Ok(answer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,9 +308,17 @@ mod tests {
         let b = add_guide(&db, "B", "white", "1. d4 *", "[0]").unwrap();
         for id in [a, b] {
             save_review(&mut db, id, "pos|m", "card", "m", true).unwrap();
+            finish_lesson(&db, id, "e4 e5").unwrap();
+            finish_lesson(&db, id, "e4 e5").unwrap();
         }
         db.execute("DELETE FROM guides WHERE id = ?1", [a]).unwrap();
         assert!(cards(&db, a).unwrap().is_empty());
         assert_eq!(cards(&db, b).unwrap().len(), 1);
+        assert_eq!(saved_answer(&db, "pos").unwrap(), None);
+        save_answer(&db, "pos", "first").unwrap();
+        save_answer(&db, "pos", "second").unwrap();
+        assert_eq!(saved_answer(&db, "pos").unwrap().as_deref(), Some("second"));
+        assert!(lessons(&db, a).unwrap().is_empty());
+        assert_eq!(lessons(&db, b).unwrap(), ["e4 e5"]);
     }
 }

@@ -100,3 +100,103 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
+
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+.strip .number {
+  margin-left: 6px;
+  color: var(--mantine-color-dimmed);
+  font-size: var(--mantine-font-size-sm);
+}
+
+.strip button {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--mantine-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--mantine-font-size-sm);
+  cursor: pointer;
+}
+
+.strip button[data-mine] {
+  font-weight: 700;
+}
+
+.strip button:hover {
+  background: light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5));
+}
+
+.strip button:disabled {
+  background: none;
+  color: light-dark(var(--mantine-color-gray-5), var(--mantine-color-dark-3));
+  cursor: default;
+}
+
+.strip button[aria-current] {
+  background: var(--mantine-primary-color-filled);
+  color: var(--mantine-color-white);
+}
+
+.points {
+  display: grid;
+  gap: var(--mantine-spacing-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.points[data-small] {
+  gap: 4px;
+}
+
+.points li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: var(--mantine-spacing-sm);
+}
+
+.points svg {
+  margin-top: 3px;
+  color: var(--mantine-primary-color-light-color);
+}
+
+.guideNote {
+  padding: var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-sm);
+  background: light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-6));
+}
+
+.lessonRow {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  padding: 6px var(--mantine-spacing-xs);
+  border-radius: var(--mantine-radius-sm);
+}
+
+.lessonRow:hover {
+  background: light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-5));
+}
+
+.learned {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.plan {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: var(--mantine-font-size-sm);
+}

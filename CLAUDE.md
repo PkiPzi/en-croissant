@@ -17,17 +17,22 @@ Goal: learn openings from imported PGN guides and understand **why** each move i
 
 ## Layout
 
-| Where                                    | What                                                               |
-| ---------------------------------------- | ------------------------------------------------------------------ |
-| `src/trainer/guide.ts`                   | PGN → chapters → drill lines                                       |
-| `src/trainer/schedule.ts`                | Spaced repetition (ts-fsrs), which line comes next                 |
-| `src/trainer/session.ts`                 | One sitting: deck changes and moves missed so far                  |
-| `src/trainer/verdict.ts`                 | Right / other good guide move / wrong, and the comparison sentence |
-| `src/trainer/engine.ts`                  | Stockfish comparison through the app's existing `getBestMoves`     |
-| `src/trainer/store.ts`                   | SWR hooks over the Rust commands                                   |
-| `src/trainer/useDrill.ts`, `components/` | Drill state and screens                                            |
-| `src/routes/trainer.tsx`                 | The `/trainer` page                                                |
-| `src-tauri/src/trainer/mod.rs`           | SQLite storage, `trainer.db` in the app data folder                |
+| Where                                    | What                                                                          |
+| ---------------------------------------- | ----------------------------------------------------------------------------- |
+| `src/trainer/guide.ts`                   | PGN → chapters → drill lines                                                  |
+| `src/trainer/facts.ts`                   | Fact sheet of a move, computed from the board (threats, pins, sacrifices...)  |
+| `src/trainer/explain.ts`                 | Fact sheet → plain sentences, no LLM; where a line ends up; lesson helpers    |
+| `src/trainer/detour.ts`                  | Free moves in a lesson: along the line, into another lesson, or off the guide |
+| `src/trainer/web.ts`                     | Question to Claude with web search; drops sentences naming impossible moves   |
+| `src/trainer/schedule.ts`                | Spaced repetition (ts-fsrs), which line comes next                            |
+| `src/trainer/session.ts`                 | One sitting: deck changes and moves missed so far                             |
+| `src/trainer/verdict.ts`                 | Right / other good guide move / wrong, and the comparison sentence            |
+| `src/trainer/engine.ts`                  | Stockfish comparison through the app's existing `getBestMoves`                |
+| `src/trainer/store.ts`                   | SWR hooks over the Rust commands                                              |
+| `src/trainer/useDrill.ts`, `components/` | Drill state and screens                                                       |
+| `src/routes/trainer.tsx`                 | The `/trainer` page                                                           |
+| `src-tauri/src/trainer/claude.rs`        | Runs the `claude` command; web search is its only tool                        |
+| `src-tauri/src/trainer/mod.rs`           | SQLite storage, `trainer.db` in the app data folder                           |
 
 Upstream files touched: `src-tauri/src/main.rs` (module + commands), `src/components/Sidebar.tsx`
 (link), `src-tauri/tauri.conf.json` (update address removed, or the official release would replace this build). Generated: `src/bindings/generated.ts` (written when a debug build starts),
@@ -60,6 +65,17 @@ cd src-tauri && cargo test --no-default-features trainer
 - My side plays the first move not marked `?`, `??` or `?!`; the opponent plays every move in the guide.
 - Chapters that start mid-opening are joined back to move one when the guide has a route there.
 - Import starts with the first group of chapters, and only those taught from my side.
+- **Learn before practise.** Each line is a lesson; practice only uses lines whose lesson was finished
+  (`lessons` table, keyed by `lineId`). A lesson skips opening moves taught in an earlier line, and ends by
+  asking for the line from memory.
+- **Free moves in a lesson.** Either side's pieces can be moved at any time. A move the guide covers opens that
+  lesson (never one taught from the other side). Any other move of mine is judged by winning chances: below 3.5
+  points lost is fine, below 10 weaker, else a mistake, and then the trainer asks once before going on. Off the
+  guide Stockfish plays the opponent and advises me. After a mistake the guide is not picked up again.
+- **Web search** (user's request) runs by itself once when a sound move leaves the guide, else on a button.
+  Answers are saved in `web_answers`, per model, side and position.
+- Explanations may only state what `facts.ts` computed or what the guide's author wrote. A threat counts only
+  if the exchange on that square wins material and survives the moved piece being taken.
 - Moves already known are played automatically up to the first one that needs an answer.
 - A miss counts once per position per line. "Show the move" counts as a miss. A missed move returns in the
   same sitting, then by schedule.
@@ -73,7 +89,8 @@ cd src-tauri && cargo test --no-default-features trainer
 
 - [x] 0. Unmodified app builds and runs
 - [x] 1. Import a PGN, drill it, compare a wrong move with the guide and Stockfish
-- [ ] 2. Learn mode, fact sheet, template explanations (must work with no LLM)
+- [x] 2. Learn mode, fact sheet, template explanations (must work with no LLM)
+- [x] 2b. Free moves in lessons, Stockfish as coach, web search through Claude
 - [ ] 3. LLM rewriting behind one provider interface, with a picker and "who answered"
 - [ ] 4. Maia, "what if", "My rating" (default 1000)
 - [ ] 5. Counterintuitive moves: flag, play the refutation, offer a simpler move

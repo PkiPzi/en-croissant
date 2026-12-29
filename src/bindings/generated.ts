@@ -536,6 +536,36 @@ async trainerSaveReview(guide: number, cardId: string, card: string, played: str
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * The lines whose lesson was finished, as written by the frontend.
+ */
+async trainerLessons(guide: number) : Promise<Result<string[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("trainer_lessons", { guide }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async trainerFinishLesson(guide: number, line: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("trainer_finish_lesson", { guide, line }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Asks once per `id`; after that the saved answer is returned.
+ */
+async trainerAskWeb(id: string, model: string, system: string, prompt: string, schema: string) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("trainer_ask_web", { id, model, system, prompt, schema }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 

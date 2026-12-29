@@ -1,5 +1,6 @@
 import { makeFen } from "chessops/fen";
 import { makeSanAndPlay, parseSan } from "chessops/san";
+import useSWRImmutable from "swr/immutable";
 import { events, type GoMode, type ScoreValue } from "@/bindings";
 import { positionFromFen } from "@/utils/chessops";
 import { type Engine, getBestMoves, type LocalEngine } from "@/utils/engines";
@@ -18,7 +19,7 @@ export function findStockfish(engines: Engine[]): LocalEngine | null {
     return local.find((engine) => /stockfish/i.test(engine.name)) ?? local[0] ?? null;
 }
 
-type Search = { score: ScoreValue; sanMoves: string[] };
+export type Search = { score: ScoreValue; sanMoves: string[] };
 
 async function search(engine: LocalEngine, fen: string): Promise<Search> {
     const [pos] = positionFromFen(fen);
@@ -81,6 +82,22 @@ function fenAfter(fen: string, san: string): string {
 // One engine process, so comparisons wait for each other.
 let queue: Promise<unknown> = Promise.resolve();
 
+function enqueue<T>(run: () => Promise<T>): Promise<T> {
+    const result = queue.then(run);
+    queue = result.catch(() => {});
+    return result;
+}
+
+/** Stockfish's view of a position: the score from White's side and the moves it expects. */
+export const analyse = (engine: LocalEngine, fen: string): Promise<Search> =>
+    enqueue(() => search(engine, fen));
+
+/** The same, kept for as long as the app runs. */
+export const useAnalysis = (engine: LocalEngine | null, fen: string | null) =>
+    useSWRImmutable(engine && fen && ["trainer-analysis", engine.id, fen], () =>
+        analyse(engine!, fen!),
+    );
+
 /** Scores my move, the guide's move and Stockfish's own choice from one position. */
 export function compareMoves(
     engine: LocalEngine,
@@ -89,7 +106,7 @@ export function compareMoves(
     guide: string,
     signal: AbortSignal,
 ): Promise<Comparison> {
-    const run = async (): Promise<Comparison> => {
+    return enqueue(async () => {
         const evaluate = async (san: string) => {
             signal.throwIfAborted();
             return { san, score: (await search(engine, fenAfter(fen, san))).score };
@@ -105,8 +122,5 @@ export function compareMoves(
             score: own.score,
         };
         return { played: playedResult, guide: guideResult, best };
-    };
-    const result = queue.then(run);
-    queue = result.catch(() => {});
-    return result;
+    });
 }

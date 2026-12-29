@@ -18,6 +18,8 @@ export function TrainerBoard({
   canMove,
   arrows,
   onMove,
+  reply = null,
+  onReplace,
 }: {
   fen: string;
   orientation: Color;
@@ -25,12 +27,30 @@ export function TrainerBoard({
   canMove: boolean;
   arrows: Arrow[];
   onMove: (san: string, uci: string) => void;
+  /** The opponent's last move. Moving one of their pieces plays something else instead. */
+  reply?: (Arrow & { fenBefore: string }) | null;
+  onReplace?: (san: string) => void;
 }) {
   const showDests = useAtomValue(showDestsAtom);
   const moveHighlight = useAtomValue(moveHighlightAtom);
   const showCoordinates = useAtomValue(showCoordinatesAtom);
   const [pos] = positionFromFen(fen);
   if (!pos) return null;
+
+  const before = canMove && reply ? positionFromFen(reply.fenBefore)[0] : null;
+  const [origin, moved] = reply ? moveSquares(reply) : [];
+  const dests = canMove ? chessgroundDests(pos) : new Map();
+  if (before) {
+    for (const [from, to] of chessgroundDests(before)) {
+      // The piece that just moved is picked up from where it stands now.
+      if (from === origin)
+        dests.set(
+          moved!,
+          to.filter((key) => key !== moved),
+        );
+      else dests.set(from, to);
+    }
+  }
 
   const shapes: DrawShape[] = arrows.map((arrow) => {
     const [orig, dest] = moveSquares(arrow);
@@ -53,18 +73,22 @@ export function TrainerBoard({
           drawable={{ enabled: false, autoShapes: shapes }}
           movable={{
             free: false,
-            color: canMove ? pos.turn : undefined,
-            dests: canMove ? chessgroundDests(pos) : new Map(),
+            color: canMove ? (before ? "both" : pos.turn) : undefined,
+            dests,
             showDests,
             events: {
               after(orig, dest) {
-                const from = parseSquare(orig)!;
+                const replaces =
+                  before !== null && pos.board.get(parseSquare(orig)!)?.color === before.turn;
+                const played = replaces ? before : pos;
+                const from = parseSquare(replaces && orig === moved ? origin! : orig)!;
                 const to = parseSquare(dest)!;
                 // shortcut: always promotes to a queen, add a picker if a guide underpromotes
                 const promotes =
-                  pos.board.get(from)?.role === "pawn" && (dest[1] === "8" || dest[1] === "1");
+                  played.board.get(from)?.role === "pawn" && (dest[1] === "8" || dest[1] === "1");
                 const move = { from, to, promotion: promotes ? ("queen" as const) : undefined };
-                onMove(makeSan(pos, move), makeUci(move));
+                if (replaces) onReplace?.(makeSan(played, move));
+                else onMove(makeSan(played, move), makeUci(move));
               },
             },
           }}

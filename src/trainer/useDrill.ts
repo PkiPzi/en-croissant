@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { enginesAtom } from "@/state/atoms";
 import { playSound } from "@/utils/sound";
 import { compareMoves, findStockfish } from "./engine";
-import { buildLines, type GuideMove, myMoves, positionKey } from "./guide";
+import { type GuideMove, type Line, myMoves, positionKey } from "./guide";
 import type { Deck } from "./schedule";
 import { createSession } from "./session";
 import { type Guide, saveReview } from "./store";
@@ -28,11 +28,10 @@ const begin = (next: ReturnType<ReturnType<typeof createSession>["next"]>) => ({
     results: {} as Record<number, StepResult>,
 });
 
-export function useDrill(guide: Guide, initialDeck: Deck) {
-    const lines = useMemo(
-        () => buildLines(guide.chapters, guide.selected, guide.color),
-        [guide.chapters, guide.selected, guide.color],
-    );
+export const playMoveSound = (san: string) =>
+    playSound(san.includes("x"), san.includes("+"), san.startsWith("O-O"), san.includes("#"));
+
+export function useDrill(guide: Guide, lines: Line[], initialDeck: Deck, ask: string[] = []) {
     const known = useMemo(
         () => myMoves(guide.chapters, guide.color),
         [guide.chapters, guide.color],
@@ -40,7 +39,7 @@ export function useDrill(guide: Guide, initialDeck: Deck) {
     const engine = findStockfish(useAtomValue(enginesAtom) ?? []);
 
     const search = useRef<AbortController | null>(null);
-    const [session] = useState(() => createSession(lines, initialDeck));
+    const [session] = useState(() => createSession(lines, initialDeck, ask));
     const [state, setState] = useState(() => begin(session.next()));
     const [totals, setTotals] = useState({ right: 0, missed: 0 });
     const { line, ply, askFrom } = state;
@@ -49,8 +48,7 @@ export function useDrill(guide: Guide, initialDeck: Deck) {
 
     const advance = useCallback((move: GuideMove, result?: StepResult) => {
         search.current?.abort();
-        const { san } = move;
-        playSound(san.includes("x"), san.includes("+"), san.startsWith("O-O"), san.includes("#"));
+        playMoveSound(move.san);
         setState((prev) => ({
             ...prev,
             ply: prev.ply + 1,
@@ -135,5 +133,5 @@ export function useDrill(guide: Guide, initialDeck: Deck) {
         setState(begin(session.next()));
     };
 
-    return { ...state, step, myTurn, totals, lines, play, showMove, goOn };
+    return { ...state, step, myTurn, totals, play, showMove, goOn };
 }

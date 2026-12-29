@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { positionFromFen } from "@/utils/chessops";
 import type { Arrow } from "../arrows";
-import { type LineStep, nagText } from "../guide";
+import { type Line, type LineStep, moveNumber, nagText } from "../guide";
 import type { Deck } from "../schedule";
 import type { Guide } from "../store";
 import { useDrill } from "../useDrill";
@@ -21,15 +21,23 @@ function uciOf(fen: string, san: string): string | null {
   return move ? makeUci(move) : null;
 }
 
-/** "3." or "3..." counted from the first move shown. */
-function moveNumber(startFen: string, ply: number) {
-  const fields = startFen.split(" ");
-  const half = (Number(fields[5]) - 1) * 2 + (fields[1] === "b" ? 1 : 0) + ply;
-  return `${Math.floor(half / 2) + 1}${half % 2 === 0 ? "." : "..."}`;
-}
-
-export function Drill({ guide, deck, onExit }: { guide: Guide; deck: Deck; onExit: () => void }) {
-  const drill = useDrill(guide, deck);
+export function Drill({
+  guide,
+  lines,
+  deck,
+  ask,
+  onNext = null,
+  onExit,
+}: {
+  guide: Guide;
+  lines: Line[];
+  deck: Deck;
+  /** Cards to ask for even when they are not due, e.g. right after a lesson. */
+  ask?: string[];
+  onNext?: (() => void) | null;
+  onExit: () => void;
+}) {
+  const drill = useDrill(guide, lines, deck, ask);
   const { line, ply, step, myTurn, answer, shown, results, askFrom, totals } = drill;
   const [hintAt, setHintAt] = useState<string | null>(null);
   const done = line !== null && step === null;
@@ -39,16 +47,13 @@ export function Drill({ guide, deck, onExit }: { guide: Guide; deck: Deck; onExi
   if (!line) {
     return (
       <Finished
-        title={drill.lines.length === 0 ? "No lines to practise" : "All done for now"}
-        text={
-          drill.lines.length === 0
-            ? "Choose at least one chapter that has moves for your side."
-            : `You answered ${totals.right} right and missed ${totals.missed}.${
-                drill.nextDue
-                  ? ` The next position is due ${dayjs(drill.nextDue).format("D MMM, HH:mm")}.`
-                  : ""
-              }`
-        }
+        title={ask ? "You know this line now" : "All done for now"}
+        text={`You answered ${totals.right} right and missed ${totals.missed}.${
+          drill.nextDue
+            ? ` The next position is due ${dayjs(drill.nextDue).format("D MMM, HH:mm")}.`
+            : ""
+        }`}
+        onNext={onNext}
         onExit={onExit}
       />
     );
@@ -132,7 +137,7 @@ export function Drill({ guide, deck, onExit }: { guide: Guide; deck: Deck; onExi
                     : "Line finished with no misses."}
                 </Text>
                 <Button rightSection={<IconArrowRight size={16} />} onClick={drill.goOn} autoFocus>
-                  Next line
+                  {ask ? "Go on" : "Next line"}
                 </Button>
               </Stack>
             ) : shown && step ? (
@@ -234,12 +239,31 @@ function Played({
   );
 }
 
-function Finished({ title, text, onExit }: { title: string; text: string; onExit: () => void }) {
+function Finished({
+  title,
+  text,
+  onNext,
+  onExit,
+}: {
+  title: string;
+  text: string;
+  onNext: (() => void) | null;
+  onExit: () => void;
+}) {
   return (
     <Stack align="center" justify="center" h="100%" gap="sm">
       <Title order={3}>{title}</Title>
       <Text c="dimmed">{text}</Text>
-      <Button onClick={onExit}>Back to openings</Button>
+      <Group>
+        <Button variant={onNext ? "default" : "filled"} onClick={onExit}>
+          Back to openings
+        </Button>
+        {onNext && (
+          <Button autoFocus onClick={onNext}>
+            Next lesson
+          </Button>
+        )}
+      </Group>
     </Stack>
   );
 }

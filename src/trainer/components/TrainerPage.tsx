@@ -13,35 +13,63 @@ import {
   Text,
   TextInput,
   Title,
+  UnstyledButton,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { IconFileImport, IconTargetArrow } from "@tabler/icons-react";
+import { IconCircleCheck, IconFileImport, IconSchool, IconTargetArrow } from "@tabler/icons-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { readTextFile } from "@tauri-apps/plugin-fs";
 import type { Color } from "chessops";
 import dayjs from "dayjs";
 import { useMemo, useState } from "react";
 import ConfirmModal from "@/components/common/ConfirmModal";
-import { buildLines, type Chapter, defaultChapters, guideName, parseGuide } from "../guide";
+import { lineId } from "../explain";
+import {
+  buildLines,
+  cardId,
+  type Chapter,
+  defaultChapters,
+  guideName,
+  type Line,
+  parseGuide,
+} from "../guide";
 import { type Deck, deckStats } from "../schedule";
 import {
   addGuide,
   deleteGuide,
+  finishLesson,
   type Guide,
   loadDeck,
+  loadLearned,
   refreshDeck,
   setChapters,
   useDeck,
   useGuides,
 } from "../store";
 import { Drill } from "./Drill";
+import { branchText, Lesson } from "./Lesson";
+import classes from "./Trainer.module.css";
+
+type Activity =
+  | { mode: "learn"; line: Line }
+  /** Right after a lesson: the moves it taught, from memory. */
+  | { mode: "check"; line: Line; ask: string[] }
+  | { mode: "practise" };
+
+type Session = {
+  guide: Guide;
+  lines: Line[];
+  deck: Deck;
+  learned: Set<string>;
+  activity: Activity;
+};
 
 type Draft = { name: string; color: Color; pgn: string; chapters: Chapter[] };
 
 export default function TrainerPage() {
   const { data: guides } = useGuides();
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [session, setSession] = useState<{ guide: Guide; deck: Deck } | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
 
   async function chooseFile() {
     const path = await open({ filters: [{ name: "PGN file", extensions: ["pgn"] }] });
@@ -65,15 +93,64 @@ export default function TrainerPage() {
     }
   }
 
+  async function start(guide: Guide, lines: Line[], activity: Activity) {
+    const [deck, learned] = await Promise.all([loadDeck(guide.id), loadLearned(guide.id)]);
+    setSession({ guide, lines, deck, learned, activity });
+  }
+
   if (session) {
+    const { guide, lines, deck, learned, activity } = session;
+    const exit = () => {
+      refreshDeck(guide.id);
+      setSession(null);
+    };
+    const learnedLines = lines.filter((line) => learned.has(lineId(line)));
+    if (activity.mode === "practise") {
+      return <Drill guide={guide} lines={learnedLines} deck={deck} onExit={exit} />;
+    }
+
+    const { line } = activity;
+    const nextAfter = (done: Line) => {
+      const upcoming = lines.find((other) => other !== done && !learned.has(lineId(other)));
+      return upcoming ? () => start(guide, lines, { mode: "learn", line: upcoming }) : null;
+    };
+    if (activity.mode === "check") {
+      return (
+        <Drill
+          guide={guide}
+          lines={[line]}
+          deck={deck}
+          ask={activity.ask}
+          onNext={nextAfter(line)}
+          onExit={exit}
+        />
+      );
+    }
     return (
-      <Drill
-        guide={session.guide}
-        deck={session.deck}
-        onExit={() => {
-          refreshDeck(session.guide.id);
-          setSession(null);
+      <Lesson
+        key={lineId(line)}
+        guide={guide}
+        lines={lines}
+        line={line}
+        learned={learnedLines.filter((other) => other !== line)}
+        onFinish={(done) => {
+          setSession({ ...session, learned: new Set(learned).add(lineId(done)) });
+          finishLesson(guide.id, lineId(done)).catch((error) =>
+            notifications.show({
+              color: "red",
+              title: "Couldn't save the lesson",
+              message: String(error),
+            }),
+          );
         }}
+        onPractise={(done, from) => {
+          const mine = done.steps.filter((step) => step.mine);
+          const taught = done.steps.slice(from).filter((step) => step.mine);
+          const ask = (taught.length > 0 ? taught : mine).map((step) => cardId(step.move));
+          start(guide, lines, { mode: "check", line: done, ask });
+        }}
+        nextAfter={nextAfter}
+        onExit={exit}
       />
     );
   }
@@ -96,8 +173,8 @@ export default function TrainerPage() {
           <Paper withBorder p="xl">
             <Stack align="flex-start">
               <Text>
-                Import an annotated PGN, such as a Lichess study. The trainer plays the opponent's
-                moves from it and asks you for yours.
+                Import an annotated PGN, such as a Lichess study. It teaches you each line move by
+                move, then asks you to play it from memory.
               </Text>
               {importButton}
             </Stack>
@@ -108,7 +185,7 @@ export default function TrainerPage() {
           <GuideCard
             key={guide.id}
             guide={guide}
-            onStart={async () => setSession({ guide, deck: await loadDeck(guide.id) })}
+            onStart={(lines, activity) => start(guide, lines, activity)}
           />
         ))}
       </Stack>
@@ -166,9 +243,15 @@ function describeStart({ chapters, color }: Draft) {
   } and can add more later.`;
 }
 
-function GuideCard({ guide, onStart }: { guide: Guide; onStart: () => void }) {
+function GuideCard({
+  guide,
+  onStart,
+}: {
+  guide: Guide;
+  onStart: (lines: Line[], activity: Activity) => void;
+}) {
   const { data } = useDeck(guide.id);
-  const [choosing, setChoosing] = useState(false);
+  const [open, setOpen] = useState<"lessons" | "chapters" | null>(null);
   const [deleting, setDeleting] = useState(false);
   const lines = useMemo(
     () => buildLines(guide.chapters, guide.selected, guide.color),
@@ -176,9 +259,12 @@ function GuideCard({ guide, onStart }: { guide: Guide; onStart: () => void }) {
   );
   if (!data) return null;
 
-  const stats = deckStats(lines, data.deck, data.now);
-  const seen = stats.total - stats.fresh;
+  const isLearned = (line: Line) => data.learned.has(lineId(line));
+  const learned = lines.filter(isLearned);
+  const upcoming = lines.find((line) => !isLearned(line));
+  const stats = deckStats(learned, data.deck, data.now);
   const ready = stats.due + stats.fresh;
+  const toggle = (part: "lessons" | "chapters") => setOpen(open === part ? null : part);
 
   return (
     <Paper withBorder p="lg">
@@ -191,35 +277,81 @@ function GuideCard({ guide, onStart }: { guide: Guide; onStart: () => void }) {
               {guide.chapters.length} chapters, {lines.length} lines.
             </Text>
           </div>
-          <Button
-            leftSection={<IconTargetArrow size={18} />}
-            disabled={ready === 0}
-            onClick={onStart}
-          >
-            Practise
-          </Button>
+          <Group gap="xs" wrap="nowrap">
+            {upcoming && (
+              <Button
+                variant={ready > 0 ? "default" : "filled"}
+                leftSection={<IconSchool size={18} />}
+                onClick={() => onStart(lines, { mode: "learn", line: upcoming })}
+              >
+                {learned.length === 0 ? "Start learning" : "Learn next line"}
+              </Button>
+            )}
+            <Button
+              variant={ready > 0 ? "filled" : "default"}
+              leftSection={<IconTargetArrow size={18} />}
+              disabled={ready === 0}
+              onClick={() => onStart(lines, { mode: "practise" })}
+            >
+              Practise
+            </Button>
+          </Group>
         </Group>
 
         <div>
-          <Progress value={stats.total ? (seen / stats.total) * 100 : 0} aria-label="Moves seen" />
+          <Progress
+            value={lines.length ? (learned.length / lines.length) * 100 : 0}
+            aria-label="Lines learned"
+          />
           <Text fz="sm" c="dimmed" mt={6}>
-            {seen} of {stats.total} moves seen, {stats.due} due for review.
-            {ready === 0 && stats.nextDue
-              ? ` Next review ${dayjs(stats.nextDue).format("D MMM, HH:mm")}.`
-              : ""}
+            {learned.length} of {lines.length} lines learned.{" "}
+            {learned.length === 0
+              ? "Learn a line first, then practise it."
+              : ready > 0
+                ? `${ready} ${ready === 1 ? "move" : "moves"} ready to practise.`
+                : stats.nextDue
+                  ? `Next practice ${dayjs(stats.nextDue).format("D MMM, HH:mm")}.`
+                  : ""}
           </Text>
         </div>
 
         <Group gap="xs">
-          <Button variant="default" size="xs" onClick={() => setChoosing((v) => !v)}>
-            {choosing ? "Hide chapters" : "Choose chapters"}
+          <Button variant="default" size="xs" onClick={() => toggle("lessons")}>
+            {open === "lessons" ? "Hide lessons" : "All lessons"}
+          </Button>
+          <Button variant="default" size="xs" onClick={() => toggle("chapters")}>
+            {open === "chapters" ? "Hide chapters" : "Choose chapters"}
           </Button>
           <Button variant="subtle" color="red" size="xs" onClick={() => setDeleting(true)}>
             Delete
           </Button>
         </Group>
 
-        <Collapse expanded={choosing}>
+        <Collapse expanded={open === "lessons"}>
+          {lines.map((line, i) => (
+            <UnstyledButton
+              key={lineId(line)}
+              className={classes.lessonRow}
+              onClick={() => onStart(lines, { mode: "learn", line })}
+            >
+              <Text fz="sm" c="dimmed" ta="right">
+                {i + 1}
+              </Text>
+              <Text fz="sm">
+                {guide.chapters[line.chapter].name}{" "}
+                <Text span inherit c="dimmed">
+                  {branchText(line, lines)}
+                </Text>
+              </Text>
+              {isLearned(line) && (
+                <Text fz="xs" c="green" className={classes.learned}>
+                  <IconCircleCheck size={16} /> Learned
+                </Text>
+              )}
+            </UnstyledButton>
+          ))}
+        </Collapse>
+        <Collapse expanded={open === "chapters"}>
           <ChapterList guide={guide} />
         </Collapse>
       </Stack>

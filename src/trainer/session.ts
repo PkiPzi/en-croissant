@@ -2,10 +2,10 @@ import type { Card } from "ts-fsrs";
 import { cardId, type GuideMove, type Line } from "./guide";
 import { type Deck, deckStats, isDue, nextLine, review } from "./schedule";
 
-/** One sitting: the deck as it changes, and what was missed so far. */
-export function createSession(lines: Line[], saved: Deck) {
+/** One sitting: the deck as it changes, and what still has to be answered: `ask`, then misses. */
+export function createSession(lines: Line[], saved: Deck, ask: string[] = []) {
     const deck: Deck = { ...saved };
-    const missed = new Set<string>();
+    const missed = new Set(ask);
 
     const needsAnswer = (move: GuideMove) => {
         const card = deck[cardId(move)];

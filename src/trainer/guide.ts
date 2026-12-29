@@ -60,6 +60,13 @@ export const nagText = (move: GuideMove) => move.nags.map((nag) => NAG_TEXT[nag]
 /** A position without its move counters, so transpositions count as the same position. */
 export const positionKey = (fen: string) => fen.split(" ").slice(0, 4).join(" ");
 
+/** "3." or "3..." counted from the first move shown. */
+export function moveNumber(startFen: string, ply: number) {
+    const fields = startFen.split(" ");
+    const half = (Number(fields[5]) - 1) * 2 + (fields[1] === "b" ? 1 : 0) + ply;
+    return `${Math.floor(half / 2) + 1}${half % 2 === 0 ? "." : "..."}`;
+}
+
 /** Chapters can teach different moves in one position, so a card is a position plus its move. */
 export const cardId = (move: GuideMove) => `${positionKey(move.fenBefore)}|${move.san}`;
 
