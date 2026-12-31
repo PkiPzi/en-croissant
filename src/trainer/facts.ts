@@ -1,4 +1,4 @@
-import type { Color, Piece, Role, Square } from "chessops";
+import type { Color, NormalMove, Piece, Role, Square } from "chessops";
 import { attacks, between } from "chessops/attacks";
 import type { Position } from "chessops/chess";
 import { SquareSet } from "chessops/squareSet";
@@ -11,7 +11,7 @@ export type Placed = { role: Role; color: Color; square: string };
 /** Things that are true of a move, worked out from the board and never guessed. */
 export type Fact =
     | { kind: "mate" | "check" | "castles" | "centre" | "clears-castling" | "ends-castling" }
-    | { kind: "mistake" }
+    | { kind: "mistake"; slight: boolean }
     | { kind: "captures"; piece: Placed; back: boolean; safe: boolean; passing: boolean }
     /** Taking these next would win material. */
     | { kind: "threatens"; pieces: Placed[]; uncovered: boolean }
@@ -28,7 +28,7 @@ export type Fact =
     | { kind: "weak-point"; square: string }
     | { kind: "gambit"; pawns: number; out: number; theirs: number };
 
-const VALUE: Record<Role, number> = {
+export const VALUE: Record<Role, number> = {
     pawn: 1,
     knight: 3,
     bishop: 3,
@@ -64,8 +64,8 @@ function withTurn(pos: Position, turn: Color): Position {
     return next;
 }
 
-/** The position after the side to move takes on this square with its cheapest piece. */
-function takeOn(pos: Position, square: Square): Position | null {
+/** How the side to move takes on this square with its cheapest piece. */
+export function captureOn(pos: Position, square: Square): NormalMove | null {
     let cheapest: { from: Square; role: Role } | null = null;
     for (const from of pos.board[pos.turn]) {
         const piece = pos.board.get(from)!;
@@ -74,9 +74,15 @@ function takeOn(pos: Position, square: Square): Position | null {
         if (pos.dests(from).has(square)) cheapest = { from, role: piece.role };
     }
     if (!cheapest) return null;
-    const next = pos.clone();
     const promotes = cheapest.role === "pawn" && (square < 8 || square >= 56);
-    next.play({ from: cheapest.from, to: square, promotion: promotes ? "queen" : undefined });
+    return { from: cheapest.from, to: square, promotion: promotes ? "queen" : undefined };
+}
+
+function takeOn(pos: Position, square: Square): Position | null {
+    const move = captureOn(pos, square);
+    if (!move) return null;
+    const next = pos.clone();
+    next.play(move);
     return next;
 }
 
@@ -170,7 +176,8 @@ export function factsOf(move: GuideMove, previous: GuideMove | null): Fact[] {
     const taken = takenAt === null ? null : before.board.get(takenAt)!;
     const facts: Fact[] = [];
 
-    if (isBad(move)) facts.push({ kind: "mistake" });
+    if (isBad(move))
+        facts.push({ kind: "mistake", slight: !move.nags.some((nag) => nag === 2 || nag === 4) });
     if (castles) facts.push({ kind: "castles" });
     if (taken && takenAt !== null) {
         const retaking = [...after.board[them]].some((square) => after.dests(square).has(to));

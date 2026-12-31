@@ -6,6 +6,8 @@ import {
   IconCpu,
   IconDatabase,
   IconFiles,
+  IconPuzzle,
+  IconReportSearch,
   IconSchool,
   IconSettings,
   IconUser,
@@ -41,6 +43,8 @@ function NavbarLink({ url, icon: Icon, label }: NavbarLinkProps) {
 const linksdata = [
   { icon: IconChess, label: "Board", url: "/" },
   { icon: IconSchool, label: "Trainer", url: "/trainer" },
+  { icon: IconReportSearch, label: "Review", url: "/review" },
+  { icon: IconPuzzle, label: "Puzzles", url: "/puzzles" },
   { icon: IconUser, label: "User", url: "/accounts" },
   { icon: IconFiles, label: "Files", url: "/files" },
   {

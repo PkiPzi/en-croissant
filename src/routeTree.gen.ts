@@ -13,6 +13,8 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountsRouteImport } from './routes/accounts'
 import { Route as EnginesRouteImport } from './routes/engines'
 import { Route as FilesRouteImport } from './routes/files'
+import { Route as PuzzlesRouteImport } from './routes/puzzles'
+import { Route as ReviewRouteImport } from './routes/review'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as TrainerRouteImport } from './routes/trainer'
 import { Route as DatabasesIndexRouteImport } from './routes/databases/index'
@@ -36,6 +38,16 @@ const EnginesRoute = EnginesRouteImport.update({
 const FilesRoute = FilesRouteImport.update({
   id: '/files',
   path: '/files',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PuzzlesRoute = PuzzlesRouteImport.update({
+  id: '/puzzles',
+  path: '/puzzles',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ReviewRoute = ReviewRouteImport.update({
+  id: '/review',
+  path: '/review',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -64,6 +76,8 @@ export interface FileRoutesByFullPath {
   '/accounts': typeof AccountsRoute
   '/engines': typeof EnginesRoute
   '/files': typeof FilesRoute
+  '/puzzles': typeof PuzzlesRoute
+  '/review': typeof ReviewRoute
   '/settings': typeof SettingsRoute
   '/trainer': typeof TrainerRoute
   '/databases/$databaseId': typeof DatabasesDatabaseIdRoute
@@ -74,6 +88,8 @@ export interface FileRoutesByTo {
   '/accounts': typeof AccountsRoute
   '/engines': typeof EnginesRoute
   '/files': typeof FilesRoute
+  '/puzzles': typeof PuzzlesRoute
+  '/review': typeof ReviewRoute
   '/settings': typeof SettingsRoute
   '/trainer': typeof TrainerRoute
   '/databases/$databaseId': typeof DatabasesDatabaseIdRoute
@@ -85,6 +101,8 @@ export interface FileRoutesById {
   '/accounts': typeof AccountsRoute
   '/engines': typeof EnginesRoute
   '/files': typeof FilesRoute
+  '/puzzles': typeof PuzzlesRoute
+  '/review': typeof ReviewRoute
   '/settings': typeof SettingsRoute
   '/trainer': typeof TrainerRoute
   '/databases/$databaseId': typeof DatabasesDatabaseIdRoute
@@ -97,6 +115,8 @@ export interface FileRouteTypes {
     | '/accounts'
     | '/engines'
     | '/files'
+    | '/puzzles'
+    | '/review'
     | '/settings'
     | '/trainer'
     | '/databases/$databaseId'
@@ -107,6 +127,8 @@ export interface FileRouteTypes {
     | '/accounts'
     | '/engines'
     | '/files'
+    | '/puzzles'
+    | '/review'
     | '/settings'
     | '/trainer'
     | '/databases/$databaseId'
@@ -117,6 +139,8 @@ export interface FileRouteTypes {
     | '/accounts'
     | '/engines'
     | '/files'
+    | '/puzzles'
+    | '/review'
     | '/settings'
     | '/trainer'
     | '/databases/$databaseId'
@@ -128,6 +152,8 @@ export interface RootRouteChildren {
   AccountsRoute: typeof AccountsRoute
   EnginesRoute: typeof EnginesRoute
   FilesRoute: typeof FilesRoute
+  PuzzlesRoute: typeof PuzzlesRoute
+  ReviewRoute: typeof ReviewRoute
   SettingsRoute: typeof SettingsRoute
   TrainerRoute: typeof TrainerRoute
   DatabasesDatabaseIdRoute: typeof DatabasesDatabaseIdRoute
@@ -162,6 +188,20 @@ declare module '@tanstack/react-router' {
       path: '/files'
       fullPath: '/files'
       preLoaderRoute: typeof FilesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/puzzles': {
+      id: '/puzzles'
+      path: '/puzzles'
+      fullPath: '/puzzles'
+      preLoaderRoute: typeof PuzzlesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/review': {
+      id: '/review'
+      path: '/review'
+      fullPath: '/review'
+      preLoaderRoute: typeof ReviewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -200,6 +240,8 @@ const rootRouteChildren: RootRouteChildren = {
   AccountsRoute: AccountsRoute,
   EnginesRoute: EnginesRoute,
   FilesRoute: FilesRoute,
+  PuzzlesRoute: PuzzlesRoute,
+  ReviewRoute: ReviewRoute,
   SettingsRoute: SettingsRoute,
   TrainerRoute: TrainerRoute,
   DatabasesDatabaseIdRoute: DatabasesDatabaseIdRoute,

@@ -20,6 +20,7 @@ import {
 } from "@tabler/icons-react";
 import type { Color } from "chessops";
 import { opposite } from "chessops/util";
+import { notifications } from "@mantine/notifications";
 import { useAtomValue } from "jotai";
 import { type ComponentType, Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
@@ -28,7 +29,15 @@ import { enginesAtom } from "@/state/atoms";
 import type { Arrow } from "../arrows";
 import { advance, type Path, playOut, rewind, stepOf } from "../detour";
 import { findStockfish, useAnalysis } from "../engine";
-import { branchPly, explainLine, outcome, type Point, sayMove, taughtMoves } from "../explain";
+import {
+  branchPly,
+  explainLine,
+  lineId,
+  outcome,
+  type Point,
+  sayMove,
+  taughtMoves,
+} from "../explain";
 import { position } from "../facts";
 import { isBad, type Line, type LineStep, moveNumber, nagText } from "../guide";
 import type { Guide } from "../store";
@@ -37,6 +46,7 @@ import { costText, gradeMove, standing } from "../verdict";
 import { ARROW } from "./AnswerCard";
 import classes from "./Trainer.module.css";
 import { TrainerBoard } from "./TrainerBoard";
+import { buildingText, PopularReplies } from "./PopularMoves";
 import { WebCard, type WebQuestion } from "./WebCard";
 
 /** Long enough to see my own move land before the reply. */
@@ -78,22 +88,36 @@ export function Lesson({
   guide,
   lines,
   line: first,
+  again = false,
   learned,
   onFinish,
   onPractise,
   nextAfter,
   onExit,
+  onAdd,
+  coach,
 }: {
   guide: Guide;
   lines: Line[];
   /** The lesson to begin with. Other moves on the board can lead to others. */
   line: Line;
+  /** Learned before: show all of it, and let any move be opened straight away. */
+  again?: boolean;
   /** Lines already learned, whose shared opening moves are not taught again. */
   learned: Line[];
   onFinish: (line: Line) => void;
   onPractise: (line: Line, from: number) => void;
   nextAfter: (line: Line) => (() => void) | null;
   onExit: () => void;
+  /** Builds a lesson against the last of these moves, which the opponent played. */
+  onAdd?: (
+    startFen: string,
+    steps: LineStep[],
+    signal: AbortSignal,
+    onMove: (done: number) => void,
+  ) => Promise<{ guide: Guide; lines: Line[] }>;
+  /** Start off the guide from these moves, with Stockfish leading (used by the game review). */
+  coach?: LineStep[];
 }) {
   const me = guide.color;
   const them = opposite(me);
@@ -101,7 +125,11 @@ export function Lesson({
   const engine = findStockfish(useAtomValue(enginesAtom) ?? []);
 
   const [path, setPath] = useState<Path>(() => {
-    const from = taughtMoves(first, learned);
+    if (coach) {
+      const left = coach.length - 1;
+      return { line: first, steps: coach, left, mistake: true, from: left, origin: null };
+    }
+    const from = again ? 0 : taughtMoves(first, learned);
     return {
       line: first,
       steps: first.steps.slice(0, from),
@@ -111,13 +139,17 @@ export function Lesson({
       origin: null,
     };
   });
-  const [started, setStarted] = useState(false);
-  const [reached, setReached] = useState(path.from);
+  const [started, setStarted] = useState(coach !== undefined);
+  const [reached, setReached] = useState(again ? first.steps.length : path.from);
   /** The opponent's reply was taken back so another can be tried. */
   const [choosing, setChoosing] = useState(false);
   /** A move of mine outside the guide, not yet accepted. */
   const [tried, setTried] = useState<LineStep | null>(null);
   const [question, setQuestion] = useState<WebQuestion | null>(null);
+
+  const [building, setBuilding] = useState<{ move: string; done: number } | null>(null);
+  const stopBuilding = useRef<AbortController | null>(null);
+  useEffect(() => () => stopBuilding.current?.abort(), []);
 
   const { line, steps, left, from, origin } = path;
   const last = steps.at(-1) ?? null;
@@ -194,7 +226,44 @@ export function Lesson({
   const accept = (move: LineStep, mistake: boolean) =>
     go({ ...path, steps: [...steps, move], left: steps.length, mistake });
 
+  /** Adds a lesson against a move of the opponent that has none, then opens it. */
+  async function build(before: LineStep[], reply: LineStep) {
+    if (!onAdd || building) return;
+    const control = new AbortController();
+    stopBuilding.current = control;
+    const move = `${moveNumber(line.startFen, before.length)} ${reply.move.san}`;
+    const all = [...before, reply];
+    setBuilding({ move, done: 0 });
+    try {
+      const added = await onAdd(line.startFen, all, control.signal, (done) =>
+        setBuilding({ move, done }),
+      );
+      // The guide was read anew, so the lines I came from are found again in it.
+      const same = (old: Line) => added.lines.find((other) => lineId(other) === lineId(old)) ?? old;
+      const here = {
+        ...path,
+        line: same(path.line),
+        origin: path.origin && { ...path.origin, line: same(path.origin.line) },
+        steps: before,
+        left: null,
+        mistake: false,
+      };
+      const opened = advance(added.guide, added.lines, here, all);
+      if (opened && !control.signal.aborted) go(opened);
+    } catch (error) {
+      if (!control.signal.aborted) {
+        notifications.show({
+          color: "red",
+          title: "Couldn't add the lesson",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    setBuilding(null);
+  }
+
   function forward() {
+    if (building) return;
     if (!started) {
       setStarted(true);
       return;
@@ -204,11 +273,21 @@ export function Lesson({
   }
 
   // Each stop is a position where I am to move.
+  const earliest = coach ? coach.length : 0;
   const backTo = myTurn ? steps.length - 2 : steps.length - 1;
   function back() {
+    if (building) return;
     if (tried) setTried(null);
     else if (choosing) setChoosing(false);
-    else if (backTo >= 0) go(rewind(path, backTo));
+    else if (backTo >= earliest) go(rewind(path, backTo));
+  }
+
+  /** Takes the opponent's reply back, so another can be chosen. */
+  function tryAnother() {
+    const before = rewind(path, steps.length - 1);
+    setPath(before);
+    if (before.left === null) setQuestion(null);
+    setChoosing(true);
   }
 
   // The opponent answers by itself, from the line or, off the guide, from Stockfish.
@@ -261,6 +340,8 @@ export function Lesson({
   const branch = branchText(line, lines);
   const number = lines.indexOf(line) + 1;
   const strip = free ? steps : line.steps;
+  // A whole game before the change would only be in the way.
+  const hidden = coach ? coach.length - 1 : 0;
   const shownPly = !free && myTurn && !choosing ? steps.length : steps.length - 1;
   const onNext = nextAfter(line);
   // While the reply is on its way my last move stays explained, so nothing flickers.
@@ -270,6 +351,30 @@ export function Lesson({
   const replied = focus > 0 ? strip[focus - 1] : null;
   const showsReply =
     started && !choosing && !tried && (myTurn || !free) && replied && !replied.mine;
+
+  // The moves up to the opponent's last turn, or to the one that is waiting for them.
+  // Off the guide the list only comes up when I ask for another move.
+  const turn =
+    (free && !choosing) || !started || tried || over
+      ? null
+      : reply
+        ? steps.slice(0, -1)
+        : !myTurn && (choosing || done)
+          ? steps
+          : null;
+  const theirStep = (before: LineStep[], san: string) =>
+    stepOf(guide.chapters, before.at(-1)?.move.fenAfter ?? line.startFen, san, me);
+  // An added lesson has no author's notes, so the web explains the move it is about.
+  const { extra } = chapter;
+  const taught =
+    extra && !free && started && !tried && !choosing && myTurn && steps.length === extra.ply + 1
+      ? {
+          startFen: line.startFen,
+          steps,
+          search: null,
+          lesson: line.steps.slice(steps.length).map((step) => step.move.san),
+        }
+      : null;
 
   const viewport = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -291,9 +396,10 @@ export function Lesson({
         fen={tried ? tried.move.fenAfter : fen}
         orientation={me}
         lastMove={tried?.move ?? last?.move ?? null}
-        canMove={!tried && !over && (myTurn || started)}
+        canMove={!building && !tried && !over && (myTurn || started)}
         arrows={arrows}
         onMove={(san) => play([...steps, stepOf(guide.chapters, fen, san, me)])}
+        score={free ? (here.data?.score ?? null) : undefined}
         reply={reply}
         onReplace={(san) =>
           reply && play([...steps.slice(0, -1), stepOf(guide.chapters, reply.fenBefore, san, me)])
@@ -308,11 +414,13 @@ export function Lesson({
             leftSection={<IconArrowLeft size={16} />}
             onClick={onExit}
           >
-            Openings
+            {coach ? "Back to the review" : "Openings"}
           </Button>
-          <Text fz="sm" c="dimmed">
-            {number > 0 ? `Lesson ${number} of ${lines.length}` : "Extra lesson"}
-          </Text>
+          {!coach && (
+            <Text fz="sm" c="dimmed">
+              {number > 0 ? `Lesson ${number} of ${lines.length}` : "Extra lesson"}
+            </Text>
+          )}
         </Group>
 
         <div>
@@ -320,11 +428,25 @@ export function Lesson({
           {free ? (
             <Group justify="space-between" wrap="nowrap" mt={4}>
               <Text fz="sm" c="orange">
-                Off the guide since {moveNumber(line.startFen, left)} {steps[left]?.move.san}
+                {coach ? "Your game, changed at" : "Off the guide since"}{" "}
+                {moveNumber(line.startFen, left)} {steps[left]?.move.san}
               </Text>
-              <Button variant="light" size="compact-sm" onClick={() => go(rewind(path, left))}>
-                Back to the lesson
-              </Button>
+              {!coach && !building && (
+                <Group gap="xs" wrap="nowrap">
+                  {onAdd && engine && !path.mistake && steps[left] && !steps[left].mine && (
+                    <Button
+                      variant="light"
+                      size="compact-sm"
+                      onClick={() => build(steps.slice(0, left), steps[left])}
+                    >
+                      Add as a lesson
+                    </Button>
+                  )}
+                  <Button variant="light" size="compact-sm" onClick={() => go(rewind(path, left))}>
+                    Back to the lesson
+                  </Button>
+                </Group>
+              )}
             </Group>
           ) : (
             branch && (
@@ -336,11 +458,14 @@ export function Lesson({
           {origin && !free && (
             <Group justify="space-between" wrap="nowrap" mt={4}>
               <Text fz="sm" c="blue">
-                Your guide has a lesson for {strip[from].move.san}. This is it.
+                {chapter.extra
+                  ? `This is your lesson against ${strip[from].move.san}.`
+                  : `Your guide has a lesson for ${strip[from].move.san}. This is it.`}
               </Text>
               <Button
                 variant="light"
                 size="compact-sm"
+                style={{ flexShrink: 0 }}
                 onClick={() => go({ ...origin, left: null, mistake: false, origin: null })}
               >
                 Back to lesson {lines.indexOf(origin.line) + 1 || "before"}
@@ -351,17 +476,18 @@ export function Lesson({
 
         <nav className={classes.strip} aria-label="Moves of this line">
           {strip.map(({ move, mine: my }, i) => {
+            if (i < hidden) return null;
             const ply = my ? i : i + 1;
             return (
               <Fragment key={i}>
-                {(i === 0 || move.turn === "white") && (
+                {(i === hidden || move.turn === "white") && (
                   <span className={classes.number}>{moveNumber(line.startFen, i)}</span>
                 )}
                 <button
                   type="button"
                   data-mine={my || undefined}
                   aria-current={started && i === shownPly ? "step" : undefined}
-                  disabled={!free && ply > reached}
+                  disabled={building !== null || (free ? ply < earliest : ply > reached)}
                   onClick={() => go(rewind(path, ply))}
                 >
                   {move.san}
@@ -371,9 +497,30 @@ export function Lesson({
           })}
         </nav>
 
-        {!done && !tried && !choosing && !over && (engine || !free) && (
+        {building && (
+          <Paper withBorder p="md" aria-live="polite">
+            <Group justify="space-between" wrap="nowrap">
+              <Group gap="sm" wrap="nowrap">
+                <Loader size={18} />
+                <Text fz="sm">{buildingText(building.move, building.done)}</Text>
+              </Group>
+              <Button
+                size="xs"
+                variant="default"
+                onClick={() => {
+                  stopBuilding.current?.abort();
+                  setBuilding(null);
+                }}
+              >
+                Stop
+              </Button>
+            </Group>
+          </Paper>
+        )}
+
+        {!building && !done && !tried && !choosing && !over && (engine || !free) && (
           <Group gap="xs">
-            <Button variant="default" onClick={back} disabled={!started || backTo < 0}>
+            <Button variant="default" onClick={back} disabled={!started || backTo < earliest}>
               Back
             </Button>
             <Button
@@ -400,9 +547,11 @@ export function Lesson({
               <Paper withBorder p="md">
                 <Stack gap="md">
                   <Text fz="sm">
-                    {from > 0
-                      ? `You already know the first ${from === 1 ? "move" : `${from} moves`}, so this lesson starts at ${moveNumber(line.startFen, from)} ${line.steps[from].move.san}.`
-                      : "Go through the line one move at a time and see what each move is for."}{" "}
+                    {again
+                      ? "You've learned this line before. Go through it again, or click any move above to jump to it."
+                      : from > 0
+                        ? `You already know the first ${from === 1 ? "move" : `${from} moves`}, so this lesson starts at ${moveNumber(line.startFen, from)} ${line.steps[from].move.san}.`
+                        : "Go through the line one move at a time and see what each move is for."}{" "}
                     The green arrow shows your move: play it on the board and {rival} answers. You
                     can also try any other move, for either side, and see what happens.
                   </Text>
@@ -415,9 +564,10 @@ export function Lesson({
             {choosing && (
               <Paper withBorder p="md">
                 <Stack gap="sm">
-                  <Text fw={600}>Move a {rival} piece</Text>
+                  <Text fw={600}>Choose another move for {rival}</Text>
                   <Text fz="sm">
-                    Play any move for {rival} and you'll learn what to do against it.
+                    Pick one of the most played moves below, or move any {rival} piece on the board.
+                    You'll learn what to do against it.
                   </Text>
                   <Button variant="default" onClick={() => setChoosing(false)}>
                     Cancel
@@ -497,14 +647,7 @@ export function Lesson({
                       {rival} played {replied.move.san + nagText(replied.move)}
                     </Text>
                     {myTurn && (
-                      <Button
-                        variant="light"
-                        size="compact-sm"
-                        onClick={() => {
-                          setPath({ ...path, steps: steps.slice(0, -1) });
-                          setChoosing(true);
-                        }}
-                      >
+                      <Button variant="light" size="compact-sm" onClick={tryAnother}>
                         Try another move
                       </Button>
                     )}
@@ -575,6 +718,8 @@ export function Lesson({
               </Paper>
             )}
 
+            {taught && <WebCard question={taught} color={me} />}
+
             {free && !tried && !choosing && (
               <>
                 {over && (
@@ -591,7 +736,10 @@ export function Lesson({
                 {!engine && !over && (
                   <Paper withBorder p="md">
                     <Stack gap="md">
-                      <Text>Your guide stops here. Stockfish can show you how to play on.</Text>
+                      <Text>
+                        {coach ? "" : "Your guide stops here. "}Stockfish can show you how to play
+                        on.
+                      </Text>
                       <GetStockfish />
                     </Stack>
                   </Paper>
@@ -650,6 +798,19 @@ export function Lesson({
                 </Stack>
               </Paper>
             )}
+
+            {(onAdd || choosing) && turn && !building && (
+              <PopularReplies
+                guide={guide}
+                lines={lines}
+                startFen={line.startFen}
+                before={turn}
+                played={reply && !choosing ? reply.san : null}
+                canBuild={onAdd !== undefined && engine !== null && !free}
+                onChoose={(san) => play([...turn, theirStep(turn, san)])}
+                onBuild={(san) => build(turn, theirStep(turn, san))}
+              />
+            )}
           </Stack>
         </ScrollArea>
       </div>
@@ -657,12 +818,12 @@ export function Lesson({
   );
 }
 
-function GetStockfish() {
+export function GetStockfish() {
   const [opened, setOpened] = useState(false);
   return (
     <>
       <Text fz="sm" c="dimmed">
-        Stockfish is a free chess engine. Install it once, and the lesson goes on from here.
+        Stockfish is a free chess engine. Install it once, and you can go on from here.
       </Text>
       <Button leftSection={<IconDownload size={18} />} onClick={() => setOpened(true)}>
         Get Stockfish
@@ -672,7 +833,7 @@ function GetStockfish() {
   );
 }
 
-function Points({ points, small }: { points: Point[]; small?: boolean }) {
+export function Points({ points, small }: { points: Point[]; small?: boolean }) {
   return (
     <ul className={classes.points} data-small={small}>
       {points.map(({ kind, text, why }) => {

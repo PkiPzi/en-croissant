@@ -24,6 +24,10 @@ export type Comparison = { played: Evaluated; guide: Evaluated; best: Evaluated 
 const mine = (score: ScoreValue, color: Color): ScoreValue =>
     color === "white" ? score : { ...score, value: -score.value };
 
+/** White's winning chance in percent. */
+export const whiteChance = (score: ScoreValue): number =>
+    score.type === "mate" ? (score.value > 0 ? 100 : 0) : getWinChance(score.value);
+
 export const scoreText = (score: ScoreValue, color: Color) => formatScore(mine(score, color), 1);
 
 /** One plain sentence comparing my move with the guide's. */

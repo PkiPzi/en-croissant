@@ -43,10 +43,33 @@ CREATE TABLE IF NOT EXISTS lessons (
     learned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (guide_id, line)
 );
+CREATE TABLE IF NOT EXISTS extra_lessons (
+    id INTEGER PRIMARY KEY,
+    guide_id INTEGER NOT NULL REFERENCES guides(id) ON DELETE CASCADE,
+    pgn TEXT NOT NULL,
+    added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (guide_id, pgn)
+);
 CREATE TABLE IF NOT EXISTS web_answers (
     id TEXT PRIMARY KEY,
     answer TEXT NOT NULL,
     asked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS game_reviews (
+    id TEXT PRIMARY KEY,
+    review TEXT NOT NULL,
+    reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS puzzle_attempts (
+    id INTEGER PRIMARY KEY,
+    puzzle_id INTEGER NOT NULL,
+    correct INTEGER NOT NULL,
+    rating INTEGER NOT NULL,
+    tried_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS missed_puzzles (
+    puzzle_id INTEGER PRIMARY KEY,
+    saved TEXT NOT NULL
 );
 ";
 
@@ -58,6 +81,15 @@ pub struct TrainerGuide {
     color: String,
     pgn: String,
     chapters: String,
+    extras: Vec<TrainerExtra>,
+}
+
+/// A lesson the trainer made itself, for a popular move the guide does not cover.
+/// Kept apart from the guide's own PGN, which is how a re-import recognises it.
+#[derive(Serialize, Type, Debug, PartialEq)]
+pub struct TrainerExtra {
+    id: u32,
+    pgn: String,
 }
 
 fn open(path: &Path) -> rusqlite::Result<Connection> {
@@ -67,10 +99,21 @@ fn open(path: &Path) -> rusqlite::Result<Connection> {
 }
 
 fn guides(db: &Connection) -> rusqlite::Result<Vec<TrainerGuide>> {
+    let mut extras =
+        db.prepare("SELECT id, pgn FROM extra_lessons WHERE guide_id = ?1 ORDER BY id")?;
     db.prepare("SELECT id, name, color, pgn, chapters FROM guides ORDER BY id")?
         .query_map([], |row| {
+            let id: u32 = row.get(0)?;
             Ok(TrainerGuide {
-                id: row.get(0)?,
+                id,
+                extras: extras
+                    .query_map([id], |row| {
+                        Ok(TrainerExtra {
+                            id: row.get(0)?,
+                            pgn: row.get(1)?,
+                        })
+                    })?
+                    .collect::<rusqlite::Result<_>>()?,
                 name: row.get(1)?,
                 color: row.get(2)?,
                 pgn: row.get(3)?,
@@ -103,6 +146,14 @@ fn add_guide(
         params![name, color, pgn, chapters],
         |row| row.get(0),
     )
+}
+
+fn add_extra(db: &Connection, guide: u32, pgn: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT INTO extra_lessons (guide_id, pgn) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
+        params![guide, pgn],
+    )
+    .map(|_| ())
 }
 
 fn cards(db: &Connection, guide: u32) -> rusqlite::Result<HashMap<String, String>> {
@@ -164,6 +215,92 @@ fn save_answer(db: &Connection, id: &str, answer: &str) -> rusqlite::Result<()> 
     .map(|_| ())
 }
 
+fn game_review(db: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT review FROM game_reviews WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+fn save_game_review(db: &Connection, id: &str, review: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT INTO game_reviews (id, review) VALUES (?1, ?2)
+         ON CONFLICT (id) DO UPDATE SET review = excluded.review",
+        params![id, review],
+    )
+    .map(|_| ())
+}
+
+fn reviewed_games(db: &Connection) -> rusqlite::Result<Vec<String>> {
+    db.prepare("SELECT id FROM game_reviews")?
+        .query_map([], |row| row.get(0))?
+        .collect()
+}
+
+#[derive(Serialize, Type, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainerPuzzles {
+    /// My puzzle rating after the last new puzzle.
+    rating: Option<i32>,
+    tried: u32,
+    solved: u32,
+    /// Puzzles to try again, as written by the frontend (src/puzzles).
+    missed: Vec<String>,
+}
+
+fn puzzles(db: &Connection) -> rusqlite::Result<TrainerPuzzles> {
+    let rating = db
+        .query_row(
+            "SELECT rating FROM puzzle_attempts ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let (tried, solved) = db.query_row(
+        "SELECT count(*), count(*) FILTER (WHERE correct) FROM puzzle_attempts",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let missed = db
+        .prepare("SELECT saved FROM missed_puzzles ORDER BY rowid")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(TrainerPuzzles {
+        rating,
+        tried,
+        solved,
+        missed,
+    })
+}
+
+/// `rating` is only given for a new puzzle, `missed` as long as it should come back.
+fn save_puzzle(
+    db: &mut Connection,
+    puzzle: i32,
+    correct: bool,
+    rating: Option<i32>,
+    missed: Option<&str>,
+) -> rusqlite::Result<()> {
+    let tx = db.transaction()?;
+    if let Some(rating) = rating {
+        tx.execute(
+            "INSERT INTO puzzle_attempts (puzzle_id, correct, rating) VALUES (?1, ?2, ?3)",
+            params![puzzle, correct, rating],
+        )?;
+    }
+    match missed {
+        Some(saved) => tx.execute(
+            "INSERT INTO missed_puzzles (puzzle_id, saved) VALUES (?1, ?2)
+             ON CONFLICT (puzzle_id) DO UPDATE SET saved = excluded.saved",
+            params![puzzle, saved],
+        )?,
+        None => tx.execute("DELETE FROM missed_puzzles WHERE puzzle_id = ?1", [puzzle])?,
+    };
+    tx.commit()
+}
+
 fn app_db(app: &tauri::AppHandle) -> Result<Connection, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -215,6 +352,21 @@ pub fn trainer_delete_guide(guide: u32, app: tauri::AppHandle) -> Result<(), Str
 
 #[tauri::command(async)]
 #[specta::specta]
+pub fn trainer_add_extra(guide: u32, pgn: String, app: tauri::AppHandle) -> Result<(), String> {
+    add_extra(&app_db(&app)?, guide, &pgn).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_delete_extra(extra: u32, app: tauri::AppHandle) -> Result<(), String> {
+    app_db(&app)?
+        .execute("DELETE FROM extra_lessons WHERE id = ?1", [extra])
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
 pub fn trainer_cards(guide: u32, app: tauri::AppHandle) -> Result<HashMap<String, String>, String> {
     cards(&app_db(&app)?, guide).map_err(|e| e.to_string())
 }
@@ -250,21 +402,71 @@ pub fn trainer_finish_lesson(
     finish_lesson(&app_db(&app)?, guide, &line).map_err(|e| e.to_string())
 }
 
-/// Asks once per `id`; after that the saved answer is returned.
+/// Stockfish's look at each position of a game, as written by the frontend (src/review).
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_game_review(id: String, app: tauri::AppHandle) -> Result<Option<String>, String> {
+    game_review(&app_db(&app)?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_save_game_review(
+    id: String,
+    review: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    save_game_review(&app_db(&app)?, &id, &review).map_err(|e| e.to_string())
+}
+
+/// The ids of the games that have a saved review.
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_reviewed_games(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    reviewed_games(&app_db(&app)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_puzzles(app: tauri::AppHandle) -> Result<TrainerPuzzles, String> {
+    puzzles(&app_db(&app)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+#[specta::specta]
+pub fn trainer_save_puzzle(
+    puzzle: i32,
+    correct: bool,
+    rating: Option<i32>,
+    missed: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    save_puzzle(
+        &mut app_db(&app)?,
+        puzzle,
+        correct,
+        rating,
+        missed.as_deref(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Asks once per `id`; after that the saved answer is returned. `search` allows web search.
 #[tauri::command]
 #[specta::specta]
-pub async fn trainer_ask_web(
+pub async fn trainer_ask_claude(
     id: String,
     model: String,
     system: String,
     prompt: String,
     schema: String,
+    search: bool,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
     if let Some(answer) = saved_answer(&app_db(&app)?, &id).map_err(|e| e.to_string())? {
         return Ok(answer);
     }
-    let answer = claude::ask(&model, &system, &prompt, &schema).await?;
+    let answer = claude::ask(&model, &system, &prompt, &schema, search).await?;
     save_answer(&app_db(&app)?, &id, &answer).map_err(|e| e.to_string())?;
     Ok(answer)
 }
@@ -301,6 +503,21 @@ mod tests {
     }
 
     #[test]
+    fn missed_puzzles_stay_until_they_are_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = open(&dir.path().join("trainer.db")).unwrap();
+        assert_eq!(puzzles(&db).unwrap().rating, None);
+        save_puzzle(&mut db, 7, false, Some(960), Some("first")).unwrap();
+        save_puzzle(&mut db, 8, true, Some(990), None).unwrap();
+        save_puzzle(&mut db, 7, true, None, Some("second")).unwrap();
+        let state = puzzles(&db).unwrap();
+        assert_eq!((state.rating, state.tried, state.solved), (Some(990), 2, 1));
+        assert_eq!(state.missed, ["second"]);
+        save_puzzle(&mut db, 7, true, None, None).unwrap();
+        assert!(puzzles(&db).unwrap().missed.is_empty());
+    }
+
+    #[test]
     fn deleting_a_guide_removes_only_its_progress() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = open(&dir.path().join("trainer.db")).unwrap();
@@ -310,10 +527,27 @@ mod tests {
             save_review(&mut db, id, "pos|m", "card", "m", true).unwrap();
             finish_lesson(&db, id, "e4 e5").unwrap();
             finish_lesson(&db, id, "e4 e5").unwrap();
+            add_extra(&db, id, "1. e4 c5 *").unwrap();
+            add_extra(&db, id, "1. e4 c5 *").unwrap();
         }
         db.execute("DELETE FROM guides WHERE id = ?1", [a]).unwrap();
         assert!(cards(&db, a).unwrap().is_empty());
+        let left = guides(&db).unwrap();
+        assert_eq!((left.len(), left[0].id, left[0].extras.len()), (1, b, 1));
+        assert_eq!(left[0].extras[0].pgn, "1. e4 c5 *");
+        let extras: u32 = db
+            .query_row("SELECT count(*) FROM extra_lessons", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(extras, 1);
         assert_eq!(cards(&db, b).unwrap().len(), 1);
+        assert_eq!(game_review(&db, "lichess:a").unwrap(), None);
+        save_game_review(&db, "lichess:a", "[]").unwrap();
+        save_game_review(&db, "lichess:a", "[1]").unwrap();
+        assert_eq!(
+            game_review(&db, "lichess:a").unwrap().as_deref(),
+            Some("[1]")
+        );
+        assert_eq!(reviewed_games(&db).unwrap(), ["lichess:a"]);
         assert_eq!(saved_answer(&db, "pos").unwrap(), None);
         save_answer(&db, "pos", "first").unwrap();
         save_answer(&db, "pos", "second").unwrap();

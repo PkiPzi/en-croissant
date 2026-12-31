@@ -119,7 +119,8 @@ describe("web answers", () => {
     const steps = play("e4", "e5", "Nf3", "d6");
     const fen = steps.at(-1)!.move.fenAfter;
     const check = (idea: string, expected = ["d4", "exd4", "Nxd4"]) =>
-        checkAnswer({ name: "", idea, plan: [], trap: "", sources: [] }, fen, expected, steps).idea;
+        checkAnswer({ name: "", idea, plan: [], trap: "", sources: [] }, fen, [expected], steps)
+            .idea;
 
     test("moves are written with their numbers", () => {
         expect(movesText(INITIAL, steps)).toBe("1. e4 e5 2. Nf3 d6");

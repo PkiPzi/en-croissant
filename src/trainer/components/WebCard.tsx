@@ -2,7 +2,7 @@ import { Anchor, Button, Group, Loader, NativeSelect, Stack, Text } from "@manti
 import { IconWorldSearch } from "@tabler/icons-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Color } from "chessops";
-import { useAtom } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import useSWRImmutable from "swr/immutable";
 import type { Search } from "../engine";
@@ -10,17 +10,42 @@ import type { LineStep } from "../guide";
 import { askWeb } from "../web";
 import classes from "./Trainer.module.css";
 
-const modelAtom = atomWithStorage("trainer-claude-model", "haiku");
+export const modelAtom = atomWithStorage("trainer-claude-model", "haiku");
 
-export type WebQuestion = { startFen: string; steps: LineStep[]; search: Search };
+export function ModelSelect() {
+  const [model, setModel] = useAtom(modelAtom);
+  return (
+    <NativeSelect
+      size="xs"
+      aria-label="Claude model"
+      w="6.5rem"
+      style={{ flexShrink: 0 }}
+      value={model}
+      onChange={(e) => setModel(e.currentTarget.value)}
+      data={[
+        { value: "haiku", label: "Haiku" },
+        { value: "sonnet", label: "Sonnet" },
+        { value: "opus", label: "Opus" },
+      ]}
+    />
+  );
+}
+
+export type WebQuestion = {
+  startFen: string;
+  steps: LineStep[];
+  search: Search | null;
+  /** The moves the lesson goes on with. */
+  lesson?: string[];
+};
 
 /** What Claude finds on the web about a position the guide does not cover. */
 export function WebCard({ question, color }: { question: WebQuestion; color: Color }) {
-  const [model, setModel] = useAtom(modelAtom);
-  const { startFen, steps, search } = question;
+  const model = useAtomValue(modelAtom);
+  const { startFen, steps, search, lesson } = question;
   const { data, error, isValidating, mutate } = useSWRImmutable(
-    ["trainer-web", model, color, steps.at(-1)!.move.fenAfter],
-    () => askWeb(model, startFen, steps, color, search),
+    ["trainer-web", model, color, steps.at(-1)!.move.fenAfter, lesson?.[0]],
+    () => askWeb(model, startFen, steps, color, search, lesson),
     { shouldRetryOnError: false },
   );
 
@@ -34,19 +59,7 @@ export function WebCard({ question, color }: { question: WebQuestion; color: Col
               {data?.name || "From the web"}
             </Text>
           </Group>
-          <NativeSelect
-            size="xs"
-            aria-label="Claude model"
-            w="6.5rem"
-            style={{ flexShrink: 0 }}
-            value={model}
-            onChange={(e) => setModel(e.currentTarget.value)}
-            data={[
-              { value: "haiku", label: "Haiku" },
-              { value: "sonnet", label: "Sonnet" },
-              { value: "opus", label: "Opus" },
-            ]}
-          />
+          <ModelSelect />
         </Group>
 
         {isValidating && !data ? (

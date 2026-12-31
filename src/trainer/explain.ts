@@ -48,7 +48,7 @@ function sentence(fact: Fact, mover: Color, me: Color, answered: boolean, teller
         case "mistake":
             return {
                 kind,
-                text: `The guide marks this as a mistake.${
+                text: `This is marked as a ${fact.slight ? "weaker move" : "mistake"}.${
                     !mine && answered ? " Watch how you answer it." : ""
                 }`,
             };

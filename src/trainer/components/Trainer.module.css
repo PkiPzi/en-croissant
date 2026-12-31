@@ -17,6 +17,69 @@
   width: min(100cqw, 100cqh);
 }
 
+.board :global(square.last-move) {
+  background-color: color-mix(in srgb, var(--mantine-primary-color-5) 40%, transparent);
+}
+
+.boardArea[data-bar] {
+  grid-template-columns: 1.6rem auto;
+  justify-content: center;
+  column-gap: 0.4rem;
+}
+
+.boardArea[data-bar] .board {
+  width: min(100cqw - 2rem, 100cqh);
+}
+
+.evalBar {
+  position: relative;
+  width: 100%;
+  height: min(100cqw - 2rem, 100cqh);
+  overflow: hidden;
+  border-radius: var(--mantine-radius-xs);
+  background: #3a3a3a;
+  outline: 1px solid var(--mantine-color-dimmed);
+  outline-offset: -1px;
+}
+
+.evalBar > div {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  background: #f0f0f0;
+  transition: height 0.3s ease;
+}
+
+.evalBar[data-turned] > div {
+  top: 0;
+  bottom: auto;
+}
+
+.evalBar > span {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 3px;
+  color: #222;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.evalBar > span[data-top] {
+  top: 3px;
+  bottom: auto;
+}
+
+.evalBar > span[data-side="black"] {
+  color: #f0f0f0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .evalBar > div {
+    transition: none;
+  }
+}
+
 .panel {
   display: flex;
   flex-direction: column;
@@ -175,7 +238,7 @@
 
 .lessonRow {
   display: grid;
-  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto 4.5rem;
   align-items: center;
   gap: var(--mantine-spacing-sm);
   width: 100%;
@@ -191,6 +254,52 @@
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.action {
+  grid-column: 4;
+  text-align: right;
+}
+
+.replies {
+  display: grid;
+  gap: 2px;
+}
+
+.replyRow {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(2rem, 1fr) 4.25rem 6rem;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  padding: 6px var(--mantine-spacing-xs);
+  border: 0;
+  border-radius: var(--mantine-radius-sm);
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.replyRow:disabled {
+  cursor: default;
+}
+
+.replyRow:not(:disabled):hover {
+  background: light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-5));
+}
+
+.replyRow:focus-visible {
+  outline: 2px solid var(--mantine-primary-color-filled);
+}
+
+.replyRow[aria-current] {
+  background: light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-6));
+}
+
+.replyAction {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .plan {

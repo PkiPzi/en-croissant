@@ -5,10 +5,12 @@ import { chessgroundDests } from "chessops/compat";
 import { makeSan } from "chessops/san";
 import { makeUci, parseSquare } from "chessops/util";
 import { useAtomValue } from "jotai";
+import type { ScoreValue } from "@/bindings";
 import { Chessground } from "@/chessground/Chessground";
 import { moveHighlightAtom, showCoordinatesAtom, showDestsAtom } from "@/state/atoms";
 import { positionFromFen } from "@/utils/chessops";
 import { type Arrow, moveSquares } from "../arrows";
+import { EvalBar } from "./EvalBar";
 import classes from "./Trainer.module.css";
 
 export function TrainerBoard({
@@ -20,6 +22,8 @@ export function TrainerBoard({
   onMove,
   reply = null,
   onReplace,
+  badge,
+  score,
 }: {
   fen: string;
   orientation: Color;
@@ -30,6 +34,10 @@ export function TrainerBoard({
   /** The opponent's last move. Moving one of their pieces plays something else instead. */
   reply?: (Arrow & { fenBefore: string }) | null;
   onReplace?: (san: string) => void;
+  /** A sign on the square the last move went to, such as "??". */
+  badge?: { text: string; fill: string } | null;
+  /** Shows the evaluation bar. Null while Stockfish has no answer yet. */
+  score?: ScoreValue | null;
 }) {
   const showDests = useAtomValue(showDestsAtom);
   const moveHighlight = useAtomValue(moveHighlightAtom);
@@ -54,11 +62,15 @@ export function TrainerBoard({
 
   const shapes: DrawShape[] = arrows.map((arrow) => {
     const [orig, dest] = moveSquares(arrow);
-    return { orig, dest, brush: arrow.brush };
+    // From a square to itself: a ring around the piece.
+    return { orig, dest: dest === orig ? undefined : dest, brush: arrow.brush };
   });
 
+  if (badge && lastMove) shapes.push({ orig: moveSquares(lastMove)[1], label: badge });
+
   return (
-    <div className={classes.boardArea}>
+    <div className={classes.boardArea} data-bar={score !== undefined || undefined}>
+      {score !== undefined && <EvalBar score={score} orientation={orientation} />}
       <div className={classes.board}>
         <Chessground
           fen={fen}

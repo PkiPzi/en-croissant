@@ -225,7 +225,7 @@ export const defaultPanelTabAtom = atomWithStorage<"analysis" | "database" | "an
 export const forcedEnPassantAtom = atomWithStorage<boolean>("forced-ep", false);
 export const showCoordinatesAtom = atomWithStorage<"no" | "edge" | "all">(
     "show-coordinates-v2",
-    "no",
+    "edge",
     undefined,
     { getOnInit: true },
 );

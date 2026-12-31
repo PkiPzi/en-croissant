@@ -2,7 +2,7 @@ import type { Color } from "chessops";
 import useSWR, { mutate } from "swr";
 import { commands } from "@/bindings";
 import { unwrap } from "@/utils/unwrap";
-import { type Chapter, parseGuide } from "./guide";
+import { type Chapter, parseGuide, withExtras } from "./guide";
 import type { Deck } from "./schedule";
 
 export type Guide = {
@@ -10,22 +10,27 @@ export type Guide = {
     name: string;
     color: Color;
     chapters: Chapter[];
+    /** The chapters to learn from. Lessons the trainer added always count. */
     selected: number[];
 };
 
 const GUIDES = "trainer-guides";
 const deckKey = (guide: number) => ["trainer-deck", guide] as const;
 
-export const useGuides = () =>
-    useSWR(GUIDES, async () =>
-        unwrap(await commands.trainerGuides()).map((guide): Guide => ({
+const loadGuides = async () =>
+    unwrap(await commands.trainerGuides()).map((guide): Guide => {
+        const chapters = withExtras(parseGuide(guide.pgn), guide.extras);
+        const extras = chapters.filter((chapter) => chapter.extra).map((chapter) => chapter.index);
+        return {
             id: guide.id,
             name: guide.name,
             color: guide.color as Color,
-            chapters: parseGuide(guide.pgn),
-            selected: JSON.parse(guide.chapters),
-        })),
-    );
+            chapters,
+            selected: [...(JSON.parse(guide.chapters) as number[]), ...extras],
+        };
+    });
+
+export const useGuides = () => useSWR(GUIDES, loadGuides);
 
 export async function loadDeck(guide: number): Promise<Deck> {
     const cards = unwrap(await commands.trainerCards(guide));
@@ -59,8 +64,22 @@ export async function addGuide(name: string, color: Color, pgn: string, selected
     await mutate(GUIDES);
 }
 
-export async function setChapters(guide: number, selected: number[]) {
-    unwrap(await commands.trainerSetChapters(guide, JSON.stringify(selected)));
+export async function setChapters(guide: Guide, selected: number[]) {
+    const own = selected.filter((index) => !guide.chapters[index]?.extra).sort((a, b) => a - b);
+    unwrap(await commands.trainerSetChapters(guide.id, JSON.stringify(own)));
+    await mutate(GUIDES);
+}
+
+/** Adds a lesson and returns the guide with it. */
+export async function addExtra(guide: number, pgn: string): Promise<Guide> {
+    unwrap(await commands.trainerAddExtra(guide, pgn));
+    const guides = await loadGuides();
+    await mutate(GUIDES, guides, { revalidate: false });
+    return guides.find(({ id }) => id === guide)!;
+}
+
+export async function deleteExtra(extra: number) {
+    unwrap(await commands.trainerDeleteExtra(extra));
     await mutate(GUIDES);
 }
 

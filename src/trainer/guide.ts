@@ -35,6 +35,8 @@ export type Chapter = {
     moves: GuideMove[];
     /** Moves the parser had to stop at, e.g. null moves. */
     skipped: string[];
+    /** Set for a lesson the trainer added: its id, and the opponent's move it is about. */
+    extra?: { id: number; ply: number };
 };
 
 export type LineStep = {
@@ -136,6 +138,18 @@ export function parseGuide(pgn: string): Chapter[] {
         if (group && counts.get(group)! > 1 && counts.size > 1) chapter.group = group;
     }
     return chapters;
+}
+
+/** The guide's own chapters, then the lessons the trainer added to it. */
+export function withExtras(chapters: Chapter[], extras: { id: number; pgn: string }[]): Chapter[] {
+    const added = extras.flatMap(({ id, pgn }) =>
+        parseGuide(pgn).map((chapter) => ({
+            ...chapter,
+            group: null,
+            extra: { id, ply: Number(/^\[Ply "(\d+)"\]/m.exec(pgn)?.[1] ?? 0) },
+        })),
+    );
+    return [...chapters, ...added].map((chapter, index) => ({ ...chapter, index }));
 }
 
 /** The name Lichess gives a study, or the first game's event. */

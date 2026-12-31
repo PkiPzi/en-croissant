@@ -12,7 +12,7 @@ const THINK_MS = 1000;
 const GO: GoMode = { t: "Time", c: THINK_MS };
 
 /** Half the logical cores, less one, so the interface stays smooth. */
-const threads = Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2) - 1);
+export const threads = Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2) - 1);
 
 export function findStockfish(engines: Engine[]): LocalEngine | null {
     const local = engines.filter((engine) => engine.type === "local");

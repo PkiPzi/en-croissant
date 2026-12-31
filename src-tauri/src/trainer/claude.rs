@@ -1,4 +1,4 @@
-//! One question to Claude with web search, through the user's own Claude Code login.
+//! One question to Claude, with web search if wanted, through the user's own Claude Code login.
 
 use std::{io::ErrorKind, path::PathBuf, process::Stdio, time::Duration};
 
@@ -40,15 +40,22 @@ fn read_answer(output: &str) -> Result<String, String> {
     }
 }
 
-pub async fn ask(model: &str, system: &str, prompt: &str, schema: &str) -> Result<String, String> {
+pub async fn ask(
+    model: &str,
+    system: &str,
+    prompt: &str,
+    schema: &str,
+    search: bool,
+) -> Result<String, String> {
     if !valid_model(model) {
         return Err(format!("Unknown Claude model: {model}"));
     }
+    // Web search is the only tool it can get: it cannot read files or run anything.
+    let tools = if search { "WebSearch" } else { "" };
     for program in programs() {
         let mut command = Command::new(&program);
         command
-            // Web search is the only tool it gets: it cannot read files or run anything.
-            .args(["-p", "--tools", "WebSearch", "--allowedTools", "WebSearch"])
+            .args(["-p", "--tools", tools, "--allowedTools", tools])
             .args(["--safe-mode", "--strict-mcp-config"])
             .args(["--disable-slash-commands", "--no-session-persistence"])
             .args(["--output-format", "json", "--json-schema", schema])

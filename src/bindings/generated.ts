@@ -521,6 +521,22 @@ async trainerDeleteGuide(guide: number) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async trainerAddExtra(guide: number, pgn: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("trainer_add_extra", { guide, pgn }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async trainerDeleteExtra(extra: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("trainer_delete_extra", { extra }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async trainerCards(guide: number) : Promise<Result<Partial<{ [key in string]: string }>, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("trainer_cards", { guide }) };
@@ -557,11 +573,57 @@ async trainerFinishLesson(guide: number, line: string) : Promise<Result<null, st
 }
 },
 /**
- * Asks once per `id`; after that the saved answer is returned.
+ * Asks once per `id`; after that the saved answer is returned. `search` allows web search.
  */
-async trainerAskWeb(id: string, model: string, system: string, prompt: string, schema: string) : Promise<Result<string, string>> {
+async trainerAskClaude(id: string, model: string, system: string, prompt: string, schema: string, search: boolean) : Promise<Result<string, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("trainer_ask_web", { id, model, system, prompt, schema }) };
+    return { status: "ok", data: await TAURI_INVOKE("trainer_ask_claude", { id, model, system, prompt, schema, search }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stockfish's look at each position of a game, as written by the frontend (src/review).
+ */
+async trainerGameReview(id: string) : Promise<Result<string | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("trainer_game_review", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async trainerSaveGameReview(id: string, review: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("trainer_save_game_review", { id, review }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The ids of the games that have a saved review.
+ */
+async trainerReviewedGames() : Promise<Result<string[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("trainer_reviewed_games") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async trainerPuzzles() : Promise<Result<TrainerPuzzles, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("trainer_puzzles") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async trainerSavePuzzle(puzzle: number, correct: boolean, rating: number | null, missed: string | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("trainer_save_puzzle", { puzzle, correct, rating, missed }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -660,7 +722,21 @@ export type TimeControl = { initialTime: bigint; increment: bigint }
 export type Token = { type: "ParenOpen" } | { type: "ParenClose" } | { type: "Comment"; value: string } | { type: "San"; value: string } | { type: "Header"; value: { tag: string; value: string } } | { type: "Nag"; value: string } | { type: "Outcome"; value: string }
 export type TournamentQuery = { options: QueryOptions<TournamentSort>; name: string | null }
 export type TournamentSort = "name" | "games_count"
-export type TrainerGuide = { id: number; name: string; color: string; pgn: string; chapters: string }
+/**
+ * A lesson the trainer made itself, for a popular move the guide does not cover.
+ * Kept apart from the guide's own PGN, which is how a re-import recognises it.
+ */
+export type TrainerExtra = { id: number; pgn: string }
+export type TrainerGuide = { id: number; name: string; color: string; pgn: string; chapters: string; extras: TrainerExtra[] }
+export type TrainerPuzzles = { 
+/**
+ * My puzzle rating after the last new puzzle.
+ */
+rating: number | null; tried: number; solved: number; 
+/**
+ * Puzzles to try again, as written by the frontend (src/puzzles).
+ */
+missed: string[] }
 /**
  * Represents a UCI option definition.
  */

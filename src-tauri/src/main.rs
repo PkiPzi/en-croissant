@@ -192,11 +192,18 @@ fn main() {
             trainer::trainer_add_guide,
             trainer::trainer_set_chapters,
             trainer::trainer_delete_guide,
+            trainer::trainer_add_extra,
+            trainer::trainer_delete_extra,
             trainer::trainer_cards,
             trainer::trainer_save_review,
             trainer::trainer_lessons,
             trainer::trainer_finish_lesson,
-            trainer::trainer_ask_web
+            trainer::trainer_ask_claude,
+            trainer::trainer_game_review,
+            trainer::trainer_save_game_review,
+            trainer::trainer_reviewed_games,
+            trainer::trainer_puzzles,
+            trainer::trainer_save_puzzle
         ))
         .events(tauri_specta::collect_events!(
             BestMovesPayload,

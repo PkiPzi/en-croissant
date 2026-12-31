@@ -17,7 +17,7 @@ type Entry = { chapter: Chapter; moves: GuideMove[] };
 const indexes = new WeakMap<Chapter[], Map<string, Entry[]>>();
 
 /** What the guide plays from each position, whichever chapter or move order leads there. */
-function entriesAt(chapters: Chapter[], fen: string): Entry[] {
+export function entriesAt(chapters: Chapter[], fen: string): Entry[] {
     let index = indexes.get(chapters);
     if (!index) {
         const built = new Map<string, Entry[]>();
